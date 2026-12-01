@@ -17,6 +17,11 @@ export default function Watch() {
   const [initialTime, setInitialTime] = useState(0);
   const [isLightsOff, setIsLightsOff] = useState(false);
   const lastSavedTime = useRef(0);
+  const triedServersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    triedServersRef.current.clear();
+  }, [slug, episode]);
 
   useEffect(() => {
     const loadData = async () => {
@@ -155,6 +160,23 @@ export default function Watch() {
     setPlayerKey(prev => prev + 1);
   };
 
+  const handleStreamError = useCallback(() => {
+    if (!movie?.episodes || !currentEpData) return;
+    const currentIdx = currentEpData.currentServerIdx ?? 0;
+    triedServersRef.current.add(currentIdx);
+
+    for (let i = 0; i < movie.episodes.length; i++) {
+      if (triedServersRef.current.has(i)) continue;
+      const server = movie.episodes[i];
+      const matchEp = server.items?.find((item: any) => item.slug === episode || item.name === currentEpData.name);
+      if (matchEp) {
+        console.warn(`[Watch] Auto-switching from server ${currentIdx} to server ${i} (${server.server_name})`);
+        navigate(`/xem-phim/${slug}/${matchEp.slug}?id=${i}`, { replace: true });
+        return;
+      }
+    }
+  }, [movie, currentEpData, episode, slug, navigate]);
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
@@ -216,6 +238,7 @@ export default function Watch() {
             playerKey={playerKey}
             initialTime={initialTime}
             onTimeUpdate={handleTimeUpdate}
+            onStreamError={handleStreamError}
           />
         </div>
 

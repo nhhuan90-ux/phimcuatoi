@@ -8,6 +8,7 @@ interface VideoPlayerProps {
   playerKey: number;
   initialTime?: number;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
+  onStreamError?: () => void;
   forceEmbed?: boolean;
   isTV?: boolean;
 }
@@ -19,6 +20,7 @@ export default function VideoPlayer({
   playerKey,
   initialTime = 0,
   onTimeUpdate,
+  onStreamError,
   forceEmbed = false,
   isTV,
 }: VideoPlayerProps) {
@@ -194,11 +196,25 @@ export default function VideoPlayer({
             videoEl.play().catch(() => {});
           });
 
+          let networkRetries = 0;
           hls.on(Hls.Events.ERROR, (_e: any, data: any) => {
             if (data.fatal) {
               switch (data.type) {
                 case Hls.ErrorTypes.NETWORK_ERROR:
-                  hls.startLoad();
+                  networkRetries++;
+                  if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT || networkRetries >= 2) {
+                    console.warn('[VideoPlayer] Fatal network/manifest error:', data.details);
+                    hls.destroy();
+                    hlsRef.current = null;
+                    setErrorMessage('Không thể tải luồng video từ máy chủ này.');
+                    if (onStreamError) {
+                      onStreamError();
+                    } else if (safeEmbed) {
+                      setPlayerMode('embed');
+                    }
+                  } else {
+                    hls.startLoad();
+                  }
                   break;
                 case Hls.ErrorTypes.MEDIA_ERROR:
                   hls.recoverMediaError();

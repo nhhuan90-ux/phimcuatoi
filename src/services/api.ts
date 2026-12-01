@@ -543,9 +543,9 @@ const obbSearch = async (keyword: string) => {
 
 export const fetchMovies = async (endpoint: string, page: number = 1) => {
   const results = await Promise.allSettled([
+    fetchWithTimeout(phimapiFetchList(endpoint, page), 6000),
     fetchWithTimeout(vsmovFetchList(endpoint, page), 6000),
-    fetchWithTimeout(nguoncFetchList(endpoint, page), 6000),
-    fetchWithTimeout(phimapiFetchList(endpoint, page), 5000)
+    fetchWithTimeout(nguoncFetchList(endpoint, page), 6000)
   ]);
   
   const allItems: any[] = [];
@@ -599,11 +599,11 @@ export const fetchMovies = async (endpoint: string, page: number = 1) => {
 };
 
 export const fetchMovieDetail = async (slug: string) => {
-  // 1. Initial attempt by slug (prioritize active VSMov, then NguonC, then PhimAPI)
+  // 1. Initial attempt by slug (PhimAPI primary, VSMov & NguonC backup)
   const results = await Promise.allSettled([
+    fetchWithTimeout(phimapiFetchDetail(slug), 6000),
     fetchWithTimeout(vsmovFetchDetail(slug), 6000),
-    fetchWithTimeout(nguoncFetchDetail(slug), 6000),
-    fetchWithTimeout(phimapiFetchDetail(slug), 5000)
+    fetchWithTimeout(nguoncFetchDetail(slug), 6000)
   ]);
 
   let baseMovie: any = null;
@@ -629,10 +629,10 @@ export const fetchMovieDetail = async (slug: string) => {
     return false;
   };
 
-  // Prioritize VSMov (direct clean HLS) -> NguonC -> PhimAPI (fallback)
-  const hasVsmov = processResult(results[0], 'VSMov');
-  const hasNguonc = processResult(results[1], 'NguonC');
-  const hasPhimApi = processResult(results[2], 'PhimAPI');
+  // Prioritize PhimAPI (primary) -> VSMov -> NguonC
+  const hasPhimApi = processResult(results[0], 'PhimAPI');
+  const hasVsmov = processResult(results[1], 'VSMov');
+  const hasNguonc = processResult(results[2], 'NguonC');
 
   if (!baseMovie) {
     throw new Error('All sources failed or movie not found');
@@ -672,9 +672,9 @@ export const fetchMovieDetail = async (slug: string) => {
   };
 
   await Promise.allSettled([
+    tryFallbackSearch(hasPhimApi, 'PhimAPI', phimapiSearch, phimapiFetchDetail),
     tryFallbackSearch(hasVsmov, 'VSMov', vsmovSearch, vsmovFetchDetail),
-    tryFallbackSearch(hasNguonc, 'NguonC', nguoncSearch, nguoncFetchDetail),
-    tryFallbackSearch(hasPhimApi, 'PhimAPI', phimapiSearch, phimapiFetchDetail)
+    tryFallbackSearch(hasNguonc, 'NguonC', nguoncSearch, nguoncFetchDetail)
   ]);
 
   // Deduplicate servers just in case
@@ -685,9 +685,9 @@ export const fetchMovieDetail = async (slug: string) => {
 
 export const searchMovies = async (keyword: string) => {
   const results = await Promise.allSettled([
+    fetchWithTimeout(phimapiSearch(keyword), 6000),
     fetchWithTimeout(vsmovSearch(keyword), 6000),
-    fetchWithTimeout(nguoncSearch(keyword), 6000),
-    fetchWithTimeout(phimapiSearch(keyword), 5000)
+    fetchWithTimeout(nguoncSearch(keyword), 6000)
   ]);
   
   const allItems: any[] = [];

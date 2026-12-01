@@ -96,26 +96,33 @@ export default function VideoPlayer({
     }
   }, [forceEmbed, safeEmbed, safeM3u8, isTVInterface, playerKey]);
 
+  const isNguoncEmbed = Boolean(safeEmbed && (safeEmbed.includes('streamc') || safeEmbed.includes('nguonc')));
+
   // Auto-respond to stream-guard handshake if embedded iframe asks for parent ad status
   const triggerBypassGuard = useCallback(() => {
-    try {
-      const win = iframeRef.current?.contentWindow;
-      if (win) {
-        win.postMessage({
-          type: 'stream-parent-state',
-          version: 'guard-5',
-          id: lastGuardIdRef.current || 'init',
-          helperVersion: 'guard-5',
-          seq: guardSeqRef.current++,
-          supported: true,
-          suspected: false,
-          parentAdblock: 'clear',
-          key: 'none',
-          cancelled: false
-        }, '*');
-        win.postMessage({ type: 'stream-parent-available', version: 'guard-5' }, '*');
-      }
-    } catch (e) {}
+    const sendSignal = () => {
+      try {
+        const win = iframeRef.current?.contentWindow;
+        if (win) {
+          win.postMessage({
+            type: 'stream-parent-state',
+            version: 'guard-5',
+            id: lastGuardIdRef.current || 'init',
+            helperVersion: 'guard-5',
+            seq: guardSeqRef.current++,
+            supported: true,
+            suspected: false,
+            parentAdblock: 'clear',
+            key: 'none',
+            cancelled: false
+          }, '*');
+          win.postMessage({ type: 'stream-parent-available', version: 'guard-5' }, '*');
+        }
+      } catch (e) {}
+    };
+    sendSignal();
+    setTimeout(sendSignal, 500);
+    setTimeout(sendSignal, 1500);
   }, []);
 
   useEffect(() => {
@@ -370,7 +377,7 @@ export default function VideoPlayer({
             style={{ display: 'block', width: '100%', height: '100%', border: 'none' }}
             allowFullScreen
             allow="autoplay; fullscreen; encrypted-media"
-            sandbox="allow-scripts allow-same-origin allow-forms"
+            {...(isNguoncEmbed ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms' })}
             onLoad={triggerBypassGuard}
             title={title}
           />
@@ -385,12 +392,14 @@ export default function VideoPlayer({
           />
         ) : safeEmbed ? (
           <iframe
+            ref={iframeRef}
             key={'e-fb-' + playerKey}
             src={safeEmbed}
             style={{ display: 'block', width: '100%', height: '100%', border: 'none' }}
             allowFullScreen
             allow="autoplay; fullscreen; encrypted-media"
-            sandbox="allow-scripts allow-same-origin allow-forms"
+            {...(isNguoncEmbed ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms' })}
+            onLoad={triggerBypassGuard}
             title={title}
           />
         ) : (

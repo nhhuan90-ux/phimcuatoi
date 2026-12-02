@@ -1,5 +1,25 @@
 [
   {
+    "id": "book-1796207288187-1xiafx",
+    "title": "Canh Ngo",
+    "author": "Minato",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Canh Ngo\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1xiafx6TyIj3NQ4LPjKYneU3F7eYQLF7q",
+        "title": "Canh Ngo",
+        "driveUrl": "https://drive.google.com/file/d/1xiafx6TyIj3NQ4LPjKYneU3F7eYQLF7q/view",
+        "driveId": "1xiafx6TyIj3NQ4LPjKYneU3F7eYQLF7q"
+      }
+    ],
+    "createdAt": "2026-12-02T10:28:08.187Z",
+    "updatedAt": "2026-12-02T10:28:08.187Z"
+  },
+  {
     "id": "book-1796023007605-1655G6",
     "title": "Lớp có tang sự không cần điểm danh",
     "author": "Nhiều tác giả",

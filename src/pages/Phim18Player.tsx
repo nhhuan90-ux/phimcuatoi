@@ -134,48 +134,35 @@ export default function Phim18Player() {
           }
         } catch (e) {}
 
-        // Static fallback resolvers: direct HLS streams and clean dedicated embeds
+        // Static fallback resolvers (used when /api/* Worker is unavailable)
         if (!data || (!data.videoUrl && !data.url)) {
           const detail = movie || await fetchStaticMovieDetail(source, id);
           if (source === 'javtiful') {
             const code = (detail?.code || id || '').toUpperCase();
-            data = { url: `/api/embed/javtiful/${code}`, type: 'iframe' };
+            data = { url: `https://upload18.org/play/index/${code}`, type: 'iframe' };
           } else if (source === 'vlxx') {
             if (detail?.embedUrl) {
               data = { url: detail.embedUrl, type: 'iframe' };
             } else {
               const paddedId = String(id).padStart(5, '0');
-              const directManifest = `https://rr3---sn-8pxuuxa-i5ozr.gooqlevideo.com/manifest-s1/${paddedId}.vl`;
-              data = { videoUrl: `/api/proxy/hls?url=${encodeURIComponent(directManifest)}&referer=${encodeURIComponent('https://play.vlstream.net/')}`, type: 'hls' };
+              data = { videoUrl: `https://rr3---sn-8pxuuxa-i5ozr.gooqlevideo.com/manifest-s1/${paddedId}.vl`, type: 'hls' };
             }
           } else if (source === 'javsub') {
             const playUrls = detail?.embedUrls || (detail?.embedUrl ? [{ url: detail.embedUrl, label: 'Server 1' }] : []);
             const idx = Math.min(Math.max(0, activeServer - 1), Math.max(0, playUrls.length - 1));
             const chosenUrl = playUrls[idx]?.url || detail?.embedUrl;
             if (chosenUrl) {
-              const cleanUrl = chosenUrl.replace(/&amp;/g, '&').replace(/&adTag=[^&]*/g, '').replace(/\?adTag=[^&]*/g, '');
-              const hashMatch = cleanUrl.match(/\/videos\/([a-f0-9]+)\//);
-              if (hashMatch) {
-                data = { url: `/api/embed/javsub/${hashMatch[1]}`, type: 'iframe' };
-              } else {
-                data = { url: `/api/embed/javsub/${encodeURIComponent(cleanUrl)}`, type: 'iframe' };
-              }
+              data = { url: chosenUrl.replace(/&amp;/g, '&').replace(/&adTag=[^&]*/g, '').replace(/\?adTag=[^&]*/g, ''), type: 'iframe' };
             }
           } else if (source === 'subjav') {
             if (detail?.videoUrl) {
-              const proxied = detail.videoUrl.startsWith('http')
-                ? `/api/proxy/hls?url=${encodeURIComponent(detail.videoUrl)}&referer=${encodeURIComponent('https://subjav.baby/')}`
-                : detail.videoUrl;
-              data = { videoUrl: proxied, type: 'hls' };
+              data = { videoUrl: detail.videoUrl, type: 'hls' };
             } else {
-              data = { url: `/api/embed/subjav/${id}`, type: 'iframe' };
+              data = { url: `https://subjav.baby/player/${id}/`, type: 'iframe' };
             }
           } else if (source === 'javhdz') {
             if (detail?.videoUrl) {
-              const proxied = detail.videoUrl.startsWith('http')
-                ? `/api/proxy/hls?url=${encodeURIComponent(detail.videoUrl)}&referer=${encodeURIComponent('https://javhdz.page/')}`
-                : detail.videoUrl;
-              data = { videoUrl: proxied, type: 'hls' };
+              data = { videoUrl: detail.videoUrl, type: 'hls' };
             }
           }
         }

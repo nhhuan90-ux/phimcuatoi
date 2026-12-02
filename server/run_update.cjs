@@ -12,16 +12,25 @@ function exportStaticMovies() {
     if (!fs.existsSync(srcPath)) return;
 
     const data = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
-    const sources = ['javhdz', 'vlxx', 'javsub', 'javtiful', 'phimxyz', 'subjav'];
+    const sources = ['javhdz', 'vlxx', 'javsub', 'javtiful', 'subjav'];
 
-    let allCombined = [];
+    const sourceSlices = {};
     sources.forEach(s => {
       const list = data[s] || [];
       fs.writeFileSync(path.join(outDir, 'movies_' + s + '.json'), JSON.stringify(list));
-      allCombined.push(...list.slice(0, 1000));
+      sourceSlices[s] = list.slice(0, 1000);
     });
 
-    allCombined.sort((a, b) => (parseInt(b.id) || 0) - (parseInt(a.id) || 0));
+    // Interleave newest movies from every source so Page 1 always shows latest updates from all sources
+    const allCombined = [];
+    const maxLen = Math.max(...sources.map(s => sourceSlices[s].length));
+    for (let i = 0; i < maxLen; i++) {
+      for (const s of sources) {
+        if (i < sourceSlices[s].length) {
+          allCombined.push(sourceSlices[s][i]);
+        }
+      }
+    }
     fs.writeFileSync(path.join(outDir, 'movies_all.json'), JSON.stringify(allCombined));
 
     const compactFull = {};

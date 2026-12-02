@@ -1703,18 +1703,13 @@ async function checkForUpdates() {
     checkNew('javhdz', p => `https://${domains.javhdz}${p===1?'/category/beauty-4/':`/category/beauty-4/page/${p}/`}`, javhdzParser),
 
     // VLXX (Homepage new)
-    checkNew('vlxx', p => p===1?'https://vlxx.phd/':`https://vlxx.phd/new/${p}/`, (html) => { const $=cheerio.load(html); const items=[]; $('.video-item').each((i,el)=>{const t=$(el).find('.video-name a').text().trim();const h=$(el).find('.video-name a').attr('href');const m=h?h.match(/\/video\/[^/]+\/(\d+)\//):null;if(t&&h&&m)items.push({id:m[1],title:t,img:$(el).find('.video-image').attr('data-original')||'',link:'https://vlxx.phd'+h,tag:$(el).find('.ribbon').text().trim(),views:''})}); return items; }),
+    checkNew('vlxx', p => p===1?'https://vlxx.net/':`https://vlxx.net/new/${p}/`, (html) => { const $=cheerio.load(html); const items=[]; $('.video-item').each((i,el)=>{const t=$(el).find('.video-name a').text().trim();const h=$(el).find('.video-name a').attr('href');const m=h?h.match(/\/video\/[^/]+\/(\d+)\//):null;const img=$(el).find('.video-image').attr('data-original')||$(el).find('.video-image').attr('data-src')||$(el).find('img').attr('data-original')||$(el).find('img').attr('src')||'';if(t&&h&&m)items.push({id:m[1],title:t,img,link:'https://vlxx.net'+h,tag:$(el).find('.ribbon').text().trim(),views:''})}); return items; }),
 
     // JAVSub (Homepage feed)
-    checkNew('javsub', p => p===1?'https://javsub.blog/':`https://javsub.blog/?page=${p}`, (html) => { const $=cheerio.load(html); const items=[]; $('.item').each((i,el)=>{const t=$(el).find('.item__title h4').text().trim();const h=$(el).find('.item__thumbnail').attr('href');const m=h?h.match(/phim-sex\/([^/]+)$/):null;if(t&&h&&m)items.push({id:m[1],title:t,img:$(el).find('.item__thumbnail img').attr('src')||'',link:h,tag:$(el).find('.item__labels span').map((j,sp)=>$(sp).text().trim()).get().join(', ')||'Sub',views:''})}); return items; }),
+    checkNew('javsub', p => p===1?`https://${domains.javsub || 'javsub.xyz'}/`:`https://${domains.javsub || 'javsub.xyz'}/?page=${p}`, (html) => { const $=cheerio.load(html); const items=[]; $('.item').each((i,el)=>{const t=$(el).find('.item__title h4').text().trim();const h=$(el).find('.item__thumbnail').attr('href');const m=h?h.match(/phim-sex\/([^/]+)$/):null;if(t&&h&&m)items.push({id:m[1],title:t,img:$(el).find('.item__thumbnail img').attr('src')||'',link:h,tag:$(el).find('.item__labels span').map((j,sp)=>$(sp).text().trim()).get().join(', ')||'Sub',views:''})}); return items; }),
 
     // JavTiful (Homepage feed)
     checkNew('javtiful', p => p===1?'https://javtiful.blog/':`https://javtiful.blog/page/${p}/`, (html) => { const $=cheerio.load(html); const items=[]; $('a[href*="/video/"]').each((i,el)=>{const href=$(el).attr('href'); if(!href) return; const m=href.match(/\/video\/([^/]+)/); if(!m) return; const id=m[1]; const title=$(el).find('img').attr('alt')||$(el).text().trim()||id; const img=$(el).find('img').attr('data-src')||$(el).find('img').attr('src')||''; items.push({id,title,img,link:'https://javtiful.blog/video/'+id,tag:'',views:''})}); return items; }),
-
-    // PhimXYZ (3 categories)
-    checkNew('phimxyz', p => p===1?`https://${domains.phimxyz}/the-loai/jav`:`https://${domains.phimxyz}/the-loai/jav?page=${p}`, phimxyzParser),
-    checkNew('phimxyz', p => p===1?`https://${domains.phimxyz}/the-loai/phim-sex-viet-sub`:`https://${domains.phimxyz}/the-loai/phim-sex-viet-sub?page=${p}`, phimxyzParser),
-    checkNew('phimxyz', p => p===1?`https://${domains.phimxyz}/the-loai/khong-che`:`https://${domains.phimxyz}/the-loai/khong-che?page=${p}`, phimxyzParser),
 
     // SubJAV (TikTok Shorts + 3 categories of normal videos)
     checkNew('subjav', p => `https://${domains.subjav}/wp-json/tiktok/v1/videos/grid?page=${p}&limit=24`, (data) => {

@@ -1,5 +1,65 @@
 [
   {
+    "id": "book-1796309278752-1vDIEd",
+    "title": "Đại Dương Đen",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Đại Dương Đen\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1vDIEdMrO-22yq6_9KKkjP6qptPN0ASgS",
+        "title": "Đại Dương Đen",
+        "driveUrl": "https://drive.google.com/file/d/1vDIEdMrO-22yq6_9KKkjP6qptPN0ASgS/view",
+        "driveId": "1vDIEdMrO-22yq6_9KKkjP6qptPN0ASgS"
+      }
+    ],
+    "createdAt": "2026-12-03T14:47:58.752Z",
+    "updatedAt": "2026-12-03T14:47:58.752Z"
+  },
+  {
+    "id": "book-1796309278752-1rsMp8",
+    "title": "Chú Hề Trong Ngôi Nhà Chữ Thập",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Chú Hề Trong Ngôi Nhà Chữ Thập\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1rsMp8PIj-W62zv3Tvv9yIsQozhn6h2tt",
+        "title": "Chú Hề Trong Ngôi Nhà Chữ Thập",
+        "driveUrl": "https://drive.google.com/file/d/1rsMp8PIj-W62zv3Tvv9yIsQozhn6h2tt/view",
+        "driveId": "1rsMp8PIj-W62zv3Tvv9yIsQozhn6h2tt"
+      }
+    ],
+    "createdAt": "2026-12-03T14:47:58.752Z",
+    "updatedAt": "2026-12-03T14:47:58.752Z"
+  },
+  {
+    "id": "book-1796309278751-1e-BR4",
+    "title": "Bởi Vì Yêu",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Bởi Vì Yêu\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1e-BR49xs_rKivXa-HfO_Ghq5RYMQCs6b",
+        "title": "Bởi Vì Yêu",
+        "driveUrl": "https://drive.google.com/file/d/1e-BR49xs_rKivXa-HfO_Ghq5RYMQCs6b/view",
+        "driveId": "1e-BR49xs_rKivXa-HfO_Ghq5RYMQCs6b"
+      }
+    ],
+    "createdAt": "2026-12-03T14:47:58.751Z",
+    "updatedAt": "2026-12-03T14:47:58.752Z"
+  },
+  {
     "id": "book-1796207288187-1xiafx",
     "title": "Canh Ngo",
     "author": "Minato",

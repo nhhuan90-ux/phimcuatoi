@@ -1,5 +1,45 @@
 [
   {
+    "id": "book-1796390115378-1ZZrkH",
+    "title": "Người Vô Tội",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Người Vô Tội\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1ZZrkHw3pjdh6WvTksjcLp7IEUHHclfyK",
+        "title": "Người Vô Tội",
+        "driveUrl": "https://drive.google.com/file/d/1ZZrkHw3pjdh6WvTksjcLp7IEUHHclfyK/view",
+        "driveId": "1ZZrkHw3pjdh6WvTksjcLp7IEUHHclfyK"
+      }
+    ],
+    "createdAt": "2026-12-04T13:15:15.378Z",
+    "updatedAt": "2026-12-04T13:15:15.378Z"
+  },
+  {
+    "id": "book-1796390115378-1XYBFs",
+    "title": "Câu Chuyện này có thể cứu mạng bạn",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Câu Chuyện này có thể cứu mạng bạn\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1XYBFsYyTpPFOtvi791kyUaigKZG4Jdl4",
+        "title": "Câu Chuyện này có thể cứu mạng bạn",
+        "driveUrl": "https://drive.google.com/file/d/1XYBFsYyTpPFOtvi791kyUaigKZG4Jdl4/view",
+        "driveId": "1XYBFsYyTpPFOtvi791kyUaigKZG4Jdl4"
+      }
+    ],
+    "createdAt": "2026-12-04T13:15:15.378Z",
+    "updatedAt": "2026-12-04T13:15:15.378Z"
+  },
+  {
     "id": "book-1796309278752-1vDIEd",
     "title": "Đại Dương Đen",
     "author": "Nhiều tác giả",

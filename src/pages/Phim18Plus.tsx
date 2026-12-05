@@ -315,6 +315,12 @@ export default function Phim18Plus({ hideHeader = false }: { hideHeader?: boolea
           }`}>
             {movies.map((m: any) => {
               const isVerticalCard = m.source === 'subjav' && (m.tag === 'Shorts' || m.link?.includes('/video/') || m.img?.includes('tiktok-thumbnails'));
+              const rawImg = m.img || (m.source === 'vlxx' ? `https://vlxx.net/img/${m.id}.jpg` : '');
+              const needsProxy = rawImg && ['vlxx', 'javsub', 'subjav', 'javhdz'].includes(m.source);
+              const displayImg = needsProxy ? `/api/proxy/img?url=${encodeURIComponent(rawImg)}` : rawImg;
+              const fallbackSvg = isVerticalCard
+                ? 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 240"><rect fill="%231a1a1a" width="180" height="240"/><text x="90" y="120" text-anchor="middle" fill="%23666" font-size="14">No Img</text></svg>'
+                : 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180"><rect fill="%231a1a1a" width="240" height="180"/><text x="120" y="90" text-anchor="middle" fill="%23666" font-size="14">No Img</text></svg>';
               return (
                 <Link
                   key={m.source + '-' + m.id}
@@ -324,17 +330,17 @@ export default function Phim18Plus({ hideHeader = false }: { hideHeader?: boolea
                   }`}
                 >
                   <img
-                    src={m.img}
+                    src={displayImg || fallbackSvg}
                     alt={m.title}
                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                     loading="lazy"
                     onError={(e) => {
                       const imgEl = e.target as HTMLImageElement;
-                      if (!imgEl.dataset.retried && m.img) {
+                      if (!imgEl.dataset.retried && rawImg && !imgEl.src.includes('/api/proxy/img')) {
                         imgEl.dataset.retried = 'true';
-                        imgEl.src = '/api/proxy/image?url=' + encodeURIComponent(m.img);
-                      } else {
-                        imgEl.src = isVerticalCard ? 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 240"><rect fill="%231a1a1a" width="180" height="240"/><text x="90" y="120" text-anchor="middle" fill="%23666" font-size="14">No Img</text></svg>' : 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180"><rect fill="%231a1a1a" width="240" height="180"/><text x="120" y="90" text-anchor="middle" fill="%23666" font-size="14">No Img</text></svg>';
+                        imgEl.src = '/api/proxy/img?url=' + encodeURIComponent(rawImg);
+                      } else if (imgEl.src !== fallbackSvg) {
+                        imgEl.src = fallbackSvg;
                       }
                     }}
                   />

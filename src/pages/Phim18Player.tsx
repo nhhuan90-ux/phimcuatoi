@@ -124,9 +124,17 @@ export default function Phim18Player() {
       try {
         let data: any = null;
         const apiBase = PHIM18_API || '';
+        const detail = movie?.link || movie?.videoUrl || movie?.embedUrl ? movie : await fetchStaticMovieDetail(source, id);
         try {
-          const needsServer = ['vlxx', 'javsub', 'subjav'].includes(source);
-          const url = `${apiBase}/api/video/${source}/${encodeURIComponent(id)}${needsServer ? `?server=${activeServer}&` : '?'}_t=${Date.now()}`;
+          const params = new URLSearchParams();
+          if (['vlxx', 'javsub', 'subjav'].includes(source)) {
+            params.set('server', String(activeServer));
+          }
+          if (detail?.link) {
+            params.set('link', detail.link);
+          }
+          params.set('_t', String(Date.now()));
+          const url = `${apiBase}/api/video/${source}/${encodeURIComponent(id)}?${params.toString()}`;
           const res = await fetch(url);
           if (res.ok) {
             const text = await res.text();
@@ -136,7 +144,6 @@ export default function Phim18Player() {
 
         // Static fallback resolvers (used when /api/* Worker is unavailable)
         if (!data || (!data.videoUrl && !data.url)) {
-          const detail = movie || await fetchStaticMovieDetail(source, id);
           if (source === 'javtiful') {
             const code = (detail?.code || id || '').toUpperCase();
             data = { url: `https://upload18.org/play/index/${code}`, type: 'iframe' };

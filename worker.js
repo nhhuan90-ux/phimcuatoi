@@ -143,6 +143,58 @@ export default {
       }
     }
 
+    // 1a. Handle Image Proxy (bypass ISP DNS blocks, hotlink referer & dead legacy domains)
+    if (url.pathname.startsWith('/api/proxy/img') || url.pathname.startsWith('/api/proxy/image')) {
+      const targetUrl = url.searchParams.get('url');
+      if (!targetUrl) return new Response('Missing url', { status: 400 });
+
+      const buildCandidateUrls = (rawUrl) => {
+        const list = [rawUrl];
+        if (/vlxx\.(phd|ms|app|xyz)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/vlxx\.(phd|ms|app|xyz)/i, 'vlxx.net'));
+        }
+        if (/javhdz\.(life|cam|page|one|la|red|link|ac)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac)/i, 'javhdz.sh'));
+        }
+        if (/subjav\.(asia|casa|me|bike|blog)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/subjav\.(asia|casa|me|bike|blog)/i, 'subjav.baby'));
+        }
+        if (/javsub\.(blog|net|com)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/javsub\.(blog|net|com)/i, 'javsub.xyz'));
+        }
+        return [...new Set(list)];
+      };
+
+      const candidates = buildCandidateUrls(targetUrl);
+      for (const cand of candidates) {
+        try {
+          let ref = cand;
+          try { ref = new URL(cand).origin + '/'; } catch (e) {}
+          const imgRes = await fetch(cand, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+              'Referer': ref,
+              'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+            }
+          });
+          if (imgRes.ok) {
+            const ct = imgRes.headers.get('content-type') || 'image/jpeg';
+            if (ct.startsWith('image/') || ct.includes('octet-stream')) {
+              return new Response(imgRes.body, {
+                status: 200,
+                headers: {
+                  'Content-Type': ct,
+                  'Access-Control-Allow-Origin': '*',
+                  'Cache-Control': 'public, max-age=604800'
+                }
+              });
+            }
+          }
+        } catch (e) {}
+      }
+      return new Response('Image not available', { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
+
     // 1. Handle HLS Proxy
     if (url.pathname.startsWith('/api/proxy/hls')) {
       const targetUrl = url.searchParams.get('url');
@@ -152,7 +204,7 @@ export default {
         let referer = url.searchParams.get('referer');
         if (!referer) {
           if (targetUrl.includes('tiktokcdn.top') || targetUrl.includes('javhdz')) {
-            referer = 'https://javhdz.page/';
+            referer = 'https://javhdz.sh/';
           } else if (targetUrl.includes('vcast') || targetUrl.includes('sdeli') || targetUrl.includes('streamforester') || targetUrl.includes('wogplayer') || targetUrl.includes('bk11cba')) {
             referer = 'https://wogplayer.top/';
           } else if (targetUrl.includes('gooqlevideo') || targetUrl.includes('vlstream') || targetUrl.includes('vlxx')) {
@@ -338,30 +390,55 @@ export default {
         return new Response(JSON.stringify({ url: `https://subjav.baby/player/${encodeURIComponent(id)}/`, type: 'iframe' }), { headers: corsHeaders });
       }
 
-      // 5. JAVHDz (Stream HLS decoded from javhdz.page atob)
+      // 5. JAVHDz (Stream HLS decoded from javhdz.sh/page/life atob or direct m3u8)
       if (source === 'javhdz') {
-        const jDomains = ['javhdz.page', 'javhdz.cam', 'javhdz.one', 'javhdz.life'];
+        const jDomains = ['javhdz.sh', 'javhdz.page', 'javhdz.cam', 'javhdz.one', 'javhdz.life', 'javhdz.la'];
+        const passedLink = url.searchParams.get('link');
+        const candidatePages = [];
+        if (passedLink && passedLink.startsWith('http')) {
+          candidatePages.push(passedLink);
+          for (const jd of jDomains) {
+            try {
+              const u = new URL(passedLink);
+              u.hostname = jd;
+              candidatePages.push(u.toString());
+            } catch (e) {}
+          }
+        }
         for (const jd of jDomains) {
+          candidatePages.push(`https://${jd}/-${encodeURIComponent(id)}.html`);
+        }
+
+        for (const pageUrl of [...new Set(candidatePages)]) {
           try {
-            const jRes = await fetch(`https://${jd}/-${encodeURIComponent(id)}.html`, {
+            const origin = new URL(pageUrl).origin;
+            const jRes = await fetch(pageUrl, {
               headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Referer': `https://${jd}/`
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+                'Referer': `${origin}/`
               }
             });
             if (jRes.ok) {
               const jHtml = await jRes.text();
-              const atobMatch = jHtml.match(/atob\(\s*["']([^"']+)["']\s*\)/);
-              if (atobMatch) {
-                const stream = atob(atobMatch[1]);
-                if (stream && stream.startsWith('http')) {
-                  const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(stream)}&referer=${encodeURIComponent('https://javhdz.page/')}`;
-                  return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
-                }
+              const atobMatches = [...jHtml.matchAll(/atob\(\s*["']([^"']+)["']\s*\)/g)];
+              for (const m of atobMatches) {
+                try {
+                  const stream = atob(m[1]);
+                  if (stream && stream.startsWith('http')) {
+                    const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(stream)}&referer=${encodeURIComponent(origin + '/')}`;
+                    return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+                  }
+                } catch (e) {}
+              }
+              const m3u8Match = jHtml.match(/https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/i);
+              if (m3u8Match) {
+                const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(m3u8Match[0])}&referer=${encodeURIComponent(origin + '/')}`;
+                return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
               }
             }
           } catch (e) {}
         }
+        return new Response(JSON.stringify({ error: 'Không lấy được luồng phát từ JAVHDz.' }), { status: 404, headers: corsHeaders });
       }
 
       return new Response(JSON.stringify({ error: 'Nguồn không hỗ trợ: ' + source }), { status: 404, headers: corsHeaders });

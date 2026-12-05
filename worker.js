@@ -223,8 +223,48 @@ export default {
       const id = parts.slice(1).join('/');
       const server = url.searchParams.get('server') || '1';
 
-      // 1. VLXX (Direct HLS Stream via gooqlevideo)
+      // 1. VLXX (Resolve from vlxx.net ajax -> vlstream __SRC -> direct HLS proxy)
       if (source === 'vlxx') {
+        try {
+          const ajaxRes = await fetch('https://vlxx.net/ajax.php', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Referer': 'https://vlxx.net/',
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: `vlxx_server=1&id=${encodeURIComponent(id)}&server=${encodeURIComponent(server)}`
+          });
+          if (ajaxRes.ok) {
+            const ajaxData = await ajaxRes.json();
+            const iframeMatch = (ajaxData?.player || '').match(/src=["']([^"']+)["']/i);
+            if (iframeMatch && iframeMatch[1]) {
+              const embedUrl = iframeMatch[1];
+              const embRes = await fetch(embedUrl, {
+                headers: {
+                  'Referer': 'https://vlxx.net/',
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+                }
+              });
+              if (embRes.ok) {
+                const embHtml = await embRes.text();
+                const srcMatch = embHtml.match(/__SRC\s*=\s*(\[[\s\S]*?\]);/);
+                if (srcMatch) {
+                  try {
+                    const srcList = JSON.parse(srcMatch[1]);
+                    const fileUrl = srcList?.[0]?.file;
+                    if (fileUrl) {
+                      const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(fileUrl)}&referer=${encodeURIComponent(new URL(embedUrl).origin + '/')}`;
+                      return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+                    }
+                  } catch (e) {}
+                }
+              }
+              return new Response(JSON.stringify({ url: embedUrl, type: 'iframe' }), { headers: corsHeaders });
+            }
+          }
+        } catch (e) {}
         const paddedId = String(id).padStart(5, '0');
         const directManifest = `https://rr3---sn-8pxuuxa-i5ozr.gooqlevideo.com/manifest-s1/${paddedId}.vl`;
         const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(directManifest)}&referer=${encodeURIComponent('https://play.vlstream.net/')}`;

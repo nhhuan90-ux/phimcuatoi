@@ -169,7 +169,7 @@ export default function Phim18Player() {
             }
           } else if (source === 'javhdz') {
             if (detail?.videoUrl) {
-              data = { videoUrl: detail.videoUrl, type: 'hls' };
+              data = { videoUrl: `/api/proxy/hls?url=${encodeURIComponent(detail.videoUrl)}&referer=${encodeURIComponent('https://javhdz.sh/')}`, type: 'hls' };
             }
           }
         }

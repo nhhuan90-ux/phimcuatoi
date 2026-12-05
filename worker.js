@@ -159,8 +159,8 @@ export default {
         if (/subjav\.(asia|casa|me|bike|blog)/i.test(rawUrl)) {
           list.push(rawUrl.replace(/subjav\.(asia|casa|me|bike|blog)/i, 'subjav.baby'));
         }
-        if (/javsub\.(blog|net|com)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/javsub\.(blog|net|com)/i, 'javsub.xyz'));
+        if (/javsub\.(blog|net|com|xyz)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/javsub\.(blog|net|com|xyz)/i, 'javsubnet.com'));
         }
         return [...new Set(list)];
       };
@@ -219,15 +219,23 @@ export default {
         const upstream = await fetch(targetUrl, {
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-            'Referer': referer
+            'Referer': referer,
+            'Origin': (() => { try { return new URL(referer).origin; } catch { return ''; } })()
           }
         });
+
+        if (!upstream.ok) {
+          return new Response(`Upstream error: ${upstream.status}`, { status: upstream.status, headers: { 'Access-Control-Allow-Origin': '*' } });
+        }
 
         const contentType = upstream.headers.get('content-type') || '';
         const isM3u8 = contentType.includes('mpegurl') || targetUrl.includes('.m3u8') || targetUrl.includes('.vl');
 
         if (isM3u8) {
           const text = await upstream.text();
+          if (!text.trimStart().startsWith('#EXTM3U')) {
+            return new Response('Invalid m3u8 response', { status: 502, headers: { 'Access-Control-Allow-Origin': '*' } });
+          }
           const baseUrl = targetUrl.substring(0, targetUrl.lastIndexOf('/') + 1);
           const lines = text.split('\n').map(line => {
             const trimmed = line.trim();

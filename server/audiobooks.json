@@ -1,5 +1,45 @@
 [
   {
+    "id": "book-1796772037022-1K2kbK",
+    "title": "Hai Cuốn Nhật Ký",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Hai Cuốn Nhật Ký\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1K2kbK7ZPIoEl4b1x48ESifHMWpBCJ0Na",
+        "title": "Hai Cuốn Nhật Ký",
+        "driveUrl": "https://drive.google.com/file/d/1K2kbK7ZPIoEl4b1x48ESifHMWpBCJ0Na/view",
+        "driveId": "1K2kbK7ZPIoEl4b1x48ESifHMWpBCJ0Na"
+      }
+    ],
+    "createdAt": "2026-12-08T23:20:37.022Z",
+    "updatedAt": "2026-12-08T23:20:37.022Z"
+  },
+  {
+    "id": "book-1796772037022-1-46rg",
+    "title": "Bệnh Nhân Câm Lặng",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Bệnh Nhân Câm Lặng\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1-46rgiTUVE0IejwMwm73T7vfaJ__O9wi",
+        "title": "Bệnh Nhân Câm Lặng",
+        "driveUrl": "https://drive.google.com/file/d/1-46rgiTUVE0IejwMwm73T7vfaJ__O9wi/view",
+        "driveId": "1-46rgiTUVE0IejwMwm73T7vfaJ__O9wi"
+      }
+    ],
+    "createdAt": "2026-12-08T23:20:37.022Z",
+    "updatedAt": "2026-12-08T23:20:37.022Z"
+  },
+  {
     "id": "book-1796390115378-1ZZrkH",
     "title": "Người Vô Tội",
     "author": "Nhiều tác giả",

@@ -1,5 +1,45 @@
 [
   {
+    "id": "book-1796870446509-19f_0g",
+    "title": "Đứa con cấm kỵ",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Đứa con cấm kỵ\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_19f_0gn3ODUP2_NgdQQBwbW7l4YO330yZ",
+        "title": "Đứa con cấm kỵ",
+        "driveUrl": "https://drive.google.com/file/d/19f_0gn3ODUP2_NgdQQBwbW7l4YO330yZ/view",
+        "driveId": "19f_0gn3ODUP2_NgdQQBwbW7l4YO330yZ"
+      }
+    ],
+    "createdAt": "2026-12-10T02:40:46.509Z",
+    "updatedAt": "2026-12-10T02:40:46.509Z"
+  },
+  {
+    "id": "book-1796870446509-1q0Ito",
+    "title": "Người Vô Tội",
+    "author": "Voice 2",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Người Vô Tội\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1q0ItoefYaltQixzFqFNgVC0sr3FU5733",
+        "title": "Người Vô Tội",
+        "driveUrl": "https://drive.google.com/file/d/1q0ItoefYaltQixzFqFNgVC0sr3FU5733/view",
+        "driveId": "1q0ItoefYaltQixzFqFNgVC0sr3FU5733"
+      }
+    ],
+    "createdAt": "2026-12-10T02:40:46.509Z",
+    "updatedAt": "2026-12-10T02:40:46.509Z"
+  },
+  {
     "id": "book-1796772037022-1K2kbK",
     "title": "Hai Cuốn Nhật Ký",
     "author": "Nhiều tác giả",

@@ -160,8 +160,8 @@ export default function Watch() {
     setPlayerKey(prev => prev + 1);
   };
 
-  const handleStreamError = useCallback(() => {
-    if (!movie?.episodes || !currentEpData) return;
+  const handleStreamError = useCallback((): boolean => {
+    if (!movie?.episodes || !currentEpData) return false;
     const currentIdx = currentEpData.currentServerIdx ?? 0;
     triedServersRef.current.add(currentIdx);
 
@@ -172,9 +172,10 @@ export default function Watch() {
       if (matchEp) {
         console.warn(`[Watch] Auto-switching from server ${currentIdx} to server ${i} (${server.server_name})`);
         navigate(`/xem-phim/${slug}/${matchEp.slug}?id=${i}`, { replace: true });
-        return;
+        return true;
       }
     }
+    return false;
   }, [movie, currentEpData, episode, slug, navigate]);
 
   if (loading) {

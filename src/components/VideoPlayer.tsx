@@ -8,7 +8,7 @@ interface VideoPlayerProps {
   playerKey: number;
   initialTime?: number;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
-  onStreamError?: () => void;
+  onStreamError?: () => boolean | void;
   forceEmbed?: boolean;
   isTV?: boolean;
 }
@@ -213,11 +213,12 @@ export default function VideoPlayer({
                     console.warn('[VideoPlayer] Fatal network/manifest error:', data.details);
                     hls.destroy();
                     hlsRef.current = null;
-                    setErrorMessage('Không thể tải luồng video từ máy chủ này.');
-                    if (onStreamError) {
-                      onStreamError();
-                    } else if (safeEmbed) {
+                    const switched = onStreamError ? onStreamError() : false;
+                    if (!switched && safeEmbed) {
+                      setErrorMessage(null);
                       setPlayerMode('embed');
+                    } else {
+                      setErrorMessage('Không thể tải luồng video từ máy chủ này.');
                     }
                   } else {
                     hls.startLoad();
@@ -377,8 +378,7 @@ export default function VideoPlayer({
             style={{ display: 'block', width: '100%', height: '100%', border: 'none' }}
             allowFullScreen
             allow="autoplay; fullscreen; encrypted-media"
-            {...(isNguoncEmbed ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms' })}
-            onLoad={triggerBypassGuard}
+            {...(isNguoncEmbed ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms', onLoad: triggerBypassGuard })}
             title={title}
           />
         ) : safeM3u8 ? (
@@ -398,8 +398,7 @@ export default function VideoPlayer({
             style={{ display: 'block', width: '100%', height: '100%', border: 'none' }}
             allowFullScreen
             allow="autoplay; fullscreen; encrypted-media"
-            {...(isNguoncEmbed ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms' })}
-            onLoad={triggerBypassGuard}
+            {...(isNguoncEmbed ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms', onLoad: triggerBypassGuard })}
             title={title}
           />
         ) : (

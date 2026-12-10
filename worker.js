@@ -277,6 +277,58 @@ export default {
     }
 
     // 2. Handle API Video Resolver
+    if (url.pathname.startsWith('/api/video/nguonc')) {
+      const embed = url.searchParams.get('embed');
+      if (!embed) {
+        return new Response(JSON.stringify({ error: 'Missing embed URL' }), { status: 400, headers: corsHeaders });
+      }
+      try {
+        const urlObj = new URL(embed);
+        const headers = {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+          'Referer': embed,
+          'Origin': urlObj.origin,
+          'Content-Type': 'application/json'
+        };
+
+        const bRes = await fetch(embed, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            action: 'bootstrap',
+            referrer: `${url.origin}/`,
+            frame_origins: [url.origin]
+          })
+        });
+        if (!bRes.ok) throw new Error('Bootstrap failed: ' + bRes.status);
+        const bData = await bRes.json();
+        if (!bData?.bootstrap) throw new Error('Missing bootstrap token');
+
+        const issueRes = await fetch(embed, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            action: 'issue',
+            bootstrap: bData.bootstrap,
+            turnstile_response: '',
+            playlist_format: 'hls',
+            pretty_url: true,
+            path_chunks: true,
+            frame_origins: [url.origin]
+          })
+        });
+        if (!issueRes.ok) throw new Error('Issue failed: ' + issueRes.status);
+        const issueData = await issueRes.json();
+        const rawM3u8 = issueData?.playlist;
+        if (!rawM3u8) throw new Error('Missing playlist URL');
+
+        const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(rawM3u8)}&referer=${encodeURIComponent(embed)}`;
+        return Response.redirect(new URL(proxyUrl, url.origin).href, 302);
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), { status: 502, headers: corsHeaders });
+      }
+    }
+
     if (url.pathname.startsWith('/api/video/')) {
       const parts = url.pathname.replace('/api/video/', '').split('/');
       const source = parts[0];

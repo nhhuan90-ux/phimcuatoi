@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Hls from 'hls.js';
+import { HlsJsP2PEngine } from 'p2p-media-loader-hlsjs';
 
 interface VideoPlayerProps {
   m3u8Url?: string;
@@ -190,14 +191,28 @@ export default function VideoPlayer({
 
         try {
           const isLowSpec = deviceInfo.isTvOrProjector || deviceInfo.isOldBrowser;
-          const hls = new Hls({
-            maxBufferLength: isLowSpec ? 15 : 45,
-            maxMaxBufferLength: isLowSpec ? 30 : 120,
-            maxBufferSize: isLowSpec ? 20 * 1024 * 1024 : 60 * 1024 * 1024,
+          const useP2P = !isLowSpec && !safeM3u8.startsWith('/api/proxy/') && typeof RTCPeerConnection !== 'undefined';
+          const HlsClass: any = useP2P ? HlsJsP2PEngine.injectMixin(Hls) : Hls;
+          const hls = new HlsClass({
+            maxBufferLength: isLowSpec ? 15 : 60,
+            maxMaxBufferLength: isLowSpec ? 30 : 180,
+            maxBufferSize: isLowSpec ? 20 * 1024 * 1024 : 100 * 1024 * 1024,
             enableWorker: !isLowSpec,
             lowLatencyMode: false,
-            fragLoadingTimeOut: 20000,
+            fragLoadingTimeOut: 25000,
             fragLoadingMaxRetry: 4,
+            ...(useP2P ? {
+              p2p: {
+                core: {
+                  simultaneousHttpDownloads: 3,
+                  simultaneousP2PDownloads: 4,
+                  highDemandTimeWindow: 20,
+                  httpDownloadTimeWindow: 3000,
+                  p2pDownloadTimeWindow: 6000,
+                  cachedSegmentsCount: 40,
+                }
+              }
+            } : {})
           });
           hlsRef.current = hls;
           hls.loadSource(safeM3u8);

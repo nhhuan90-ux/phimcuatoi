@@ -277,6 +277,54 @@ export default {
     }
 
     // 2. Handle API Video Resolver
+    if (url.pathname.startsWith('/api/video/vsmov')) {
+      const embed = url.searchParams.get('embed');
+      if (!embed) {
+        return new Response(JSON.stringify({ subtitles: [] }), { headers: corsHeaders });
+      }
+      try {
+        const u = new URL(embed);
+        const res = await fetch(embed, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+            'Referer': 'https://vsmov.com/'
+          }
+        });
+        if (!res.ok) {
+          return new Response(JSON.stringify({ subtitles: [] }), { headers: corsHeaders });
+        }
+        const html = await res.text();
+        const subMatch = html.match(/subtitles:\s*(\[[\s\S]*?\])/);
+        let subtitles = [];
+        if (subMatch) {
+          try {
+            const parsed = JSON.parse(subMatch[1]);
+            if (Array.isArray(parsed)) {
+              const langNames = { vie: 'Tiếng Việt', vi: 'Tiếng Việt', eng: 'English', en: 'English', chi: '中文', zho: '中文' };
+              subtitles = parsed
+                .filter(s => s && s.url)
+                .map(s => ({
+                  lang: s.code || 'vi',
+                  label: langNames[(s.code || '').toLowerCase()] || s.name || 'Phụ đề',
+                  url: s.url.startsWith('http') ? s.url : `${u.origin}${s.url.startsWith('/') ? '' : '/'}${s.url}`
+                }));
+              // Put Vietnamese subtitle first
+              subtitles.sort((a, b) => {
+                const aVi = /vi/i.test(a.lang) ? -1 : 0;
+                const bVi = /vi/i.test(b.lang) ? -1 : 0;
+                return aVi - bVi;
+              });
+            }
+          } catch (e) {}
+        }
+        return new Response(JSON.stringify({ subtitles }), {
+          headers: { ...corsHeaders, 'Cache-Control': 'public, max-age=3600' }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ subtitles: [] }), { headers: corsHeaders });
+      }
+    }
+
     if (url.pathname.startsWith('/api/video/nguonc')) {
       const embed = url.searchParams.get('embed');
       if (!embed) {

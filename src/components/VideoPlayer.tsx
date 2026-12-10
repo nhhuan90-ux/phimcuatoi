@@ -84,6 +84,7 @@ export default function VideoPlayer({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showExternalMenu, setShowExternalMenu] = useState<boolean>(false);
   const [copySuccess, setCopySuccess] = useState<boolean>(false);
+  const [subtitles, setSubtitles] = useState<{ lang: string; label: string; url: string }[]>([]);
 
   // Sync mode if forceEmbed or source stream changes
   useEffect(() => {
@@ -188,12 +189,15 @@ export default function VideoPlayer({
         }
 
         try {
+          const isLowSpec = deviceInfo.isTvOrProjector || deviceInfo.isOldBrowser;
           const hls = new Hls({
-            maxBufferLength: 8,
-            maxMaxBufferLength: 16,
-            maxBufferSize: 12 * 1024 * 1024,
-            enableWorker: false, // Avoid WebWorker crashes on old Android WebView / TVs
+            maxBufferLength: isLowSpec ? 15 : 45,
+            maxMaxBufferLength: isLowSpec ? 30 : 120,
+            maxBufferSize: isLowSpec ? 20 * 1024 * 1024 : 60 * 1024 * 1024,
+            enableWorker: !isLowSpec,
             lowLatencyMode: false,
+            fragLoadingTimeOut: 20000,
+            fragLoadingMaxRetry: 4,
           });
           hlsRef.current = hls;
           hls.loadSource(safeM3u8);
@@ -260,6 +264,38 @@ export default function VideoPlayer({
       }
     };
   }, [safeM3u8, playerMode, playerKey, safeEmbed]);
+
+  // Fetch VSMov VTT subtitles when playing VSMov HLS stream
+  useEffect(() => {
+    setSubtitles([]);
+    if (playerMode === 'embed' || !safeEmbed || !safeEmbed.includes('streamvsmov')) return;
+    let cancelled = false;
+    fetch(`/api/video/vsmov?embed=${encodeURIComponent(safeEmbed)}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!cancelled && data?.subtitles && Array.isArray(data.subtitles)) {
+          setSubtitles(data.subtitles);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [safeEmbed, playerMode, playerKey]);
+
+  // Auto-enable first subtitle track (Vietnamese) when loaded
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || subtitles.length === 0) return;
+    const enableFirst = () => {
+      try {
+        if (v.textTracks && v.textTracks.length > 0) {
+          v.textTracks[0].mode = 'showing';
+        }
+      } catch (e) {}
+    };
+    enableFirst();
+    v.addEventListener('loadedmetadata', enableFirst);
+    return () => v.removeEventListener('loadedmetadata', enableFirst);
+  }, [subtitles]);
 
   // Track playback time
   useEffect(() => {
@@ -387,9 +423,21 @@ export default function VideoPlayer({
             controls
             autoPlay
             playsInline
+            crossOrigin="anonymous"
             title={title}
             style={{ display: 'block', width: '100%', height: '100%', background: '#000', objectFit: 'contain' }}
-          />
+          >
+            {subtitles.map((sub, idx) => (
+              <track
+                key={`${sub.url}-${idx}`}
+                kind="subtitles"
+                src={sub.url}
+                srcLang={sub.lang}
+                label={sub.label}
+                default={idx === 0}
+              />
+            ))}
+          </video>
         ) : safeEmbed ? (
           <iframe
             ref={iframeRef}

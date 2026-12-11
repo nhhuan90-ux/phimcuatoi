@@ -194,22 +194,25 @@ export default function VideoPlayer({
           const useP2P = !isLowSpec && !safeM3u8.startsWith('/api/proxy/') && typeof RTCPeerConnection !== 'undefined';
           const HlsClass: any = useP2P ? HlsJsP2PEngine.injectMixin(Hls) : Hls;
           const hls = new HlsClass({
-            maxBufferLength: isLowSpec ? 15 : 60,
-            maxMaxBufferLength: isLowSpec ? 30 : 180,
-            maxBufferSize: isLowSpec ? 20 * 1024 * 1024 : 100 * 1024 * 1024,
+            maxBufferLength: isLowSpec ? 15 : 90,
+            maxMaxBufferLength: isLowSpec ? 30 : 300,
+            maxBufferSize: isLowSpec ? 20 * 1024 * 1024 : 150 * 1024 * 1024,
             enableWorker: !isLowSpec,
             lowLatencyMode: false,
-            fragLoadingTimeOut: 25000,
-            fragLoadingMaxRetry: 4,
+            startFragPrefetch: true,
+            fragLoadingTimeOut: 30000,
+            fragLoadingMaxRetry: 5,
             ...(useP2P ? {
               p2p: {
                 core: {
-                  simultaneousHttpDownloads: 3,
+                  simultaneousHttpDownloads: 2,
                   simultaneousP2PDownloads: 4,
-                  highDemandTimeWindow: 20,
-                  httpDownloadTimeWindow: 3000,
-                  p2pDownloadTimeWindow: 6000,
-                  cachedSegmentsCount: 40,
+                  urgentBufferThreshold: 20,
+                  httpDownloadTimeWindow: 90,
+                  p2pDownloadTimeWindow: 300,
+                  httpFirstByteTimeoutMs: 25000,
+                  httpNotReceivingBytesTimeoutMs: 10000,
+                  p2pNotReceivingBytesTimeoutMs: 4000,
                 }
               }
             } : {})

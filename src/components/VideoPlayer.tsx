@@ -71,9 +71,12 @@ export default function VideoPlayer({
     )
   );
 
+  const isVsmovEmbed = Boolean(safeEmbed && safeEmbed.includes('streamvsmov'));
+  const shouldDefaultEmbed = Boolean((forceEmbed || isVsmovEmbed) && safeEmbed);
+
   // Active player mode: 'hls' | 'native' | 'embed'
   const [playerMode, setPlayerMode] = useState<'hls' | 'native' | 'embed'>(() => {
-    if (forceEmbed && safeEmbed) return 'embed';
+    if (shouldDefaultEmbed) return 'embed';
     if (!safeM3u8 && safeEmbed) return 'embed';
     // If in TV interface, prioritize native HTML5 for direct hardware acceleration
     if (safeM3u8 && isTVInterface) {
@@ -89,14 +92,14 @@ export default function VideoPlayer({
 
   // Sync mode if forceEmbed or source stream changes
   useEffect(() => {
-    if (forceEmbed && safeEmbed) {
+    if (shouldDefaultEmbed) {
       setPlayerMode('embed');
     } else if (!safeM3u8 && safeEmbed) {
       setPlayerMode('embed');
-    } else if (safeM3u8 && !forceEmbed) {
+    } else if (safeM3u8 && !shouldDefaultEmbed) {
       setPlayerMode(isTVInterface ? 'native' : 'hls');
     }
-  }, [forceEmbed, safeEmbed, safeM3u8, isTVInterface, playerKey]);
+  }, [shouldDefaultEmbed, safeEmbed, safeM3u8, isTVInterface, playerKey]);
 
   const isNguoncEmbed = Boolean(safeEmbed && (safeEmbed.includes('streamc') || safeEmbed.includes('nguonc')));
 

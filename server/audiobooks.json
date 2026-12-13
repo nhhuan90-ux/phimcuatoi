@@ -1,5 +1,25 @@
 [
   {
+    "id": "book-1797134802299-16hl1q",
+    "title": "Núi Chuột Chết",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Núi Chuột Chết\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_16hl1qqB2NMmg38jwrdfbdPG7qsvFhxZL",
+        "title": "Núi Chuột Chết",
+        "driveUrl": "https://drive.google.com/file/d/16hl1qqB2NMmg38jwrdfbdPG7qsvFhxZL/view",
+        "driveId": "16hl1qqB2NMmg38jwrdfbdPG7qsvFhxZL"
+      }
+    ],
+    "createdAt": "2026-12-13T04:06:42.299Z",
+    "updatedAt": "2026-12-13T04:06:42.299Z"
+  },
+  {
     "id": "book-1797053499819-1W9A9h",
     "title": "Mam mong tha hoa",
     "author": "Nhiều tác giả",

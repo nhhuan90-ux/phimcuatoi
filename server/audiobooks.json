@@ -1,5 +1,25 @@
 [
   {
+    "id": "book-1797454483738-1cPX7X",
+    "title": "Tổ điều tra Quỷ án",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Tổ điều tra Quỷ án\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1cPX7XGHd0GjvqqND7b34p3SpLET7rIxT",
+        "title": "Tổ điều tra Quỷ án",
+        "driveUrl": "https://drive.google.com/file/d/1cPX7XGHd0GjvqqND7b34p3SpLET7rIxT/view",
+        "driveId": "1cPX7XGHd0GjvqqND7b34p3SpLET7rIxT"
+      }
+    ],
+    "createdAt": "2026-12-16T20:54:43.738Z",
+    "updatedAt": "2026-12-16T20:54:43.738Z"
+  },
+  {
     "id": "book-1797399882047-15yGLq",
     "title": "Rạp chiếu phim thời gian",
     "author": "Diêu Dao",

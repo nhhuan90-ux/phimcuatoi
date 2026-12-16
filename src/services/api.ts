@@ -29,9 +29,10 @@ export const normalizeName = (name: string | undefined): string => {
 
 export const getBaseName = (name: string | undefined): string => {
   if (!name) return '';
-  // Removes (Phần X), (Season X), Phần X, Season X, P.X, etc.
+  // Removes (Phần X), (Season X), - Season X, Phần X, Season X, P.X, etc.
   return name.replace(/\s*\([^)]*(?:phần|season|ss|part|\bp\.)[^)]*\)\s*/i, '')
-             .replace(/\s*(?:phần|season|ss|part|\bp\.)\s*\d+\s*/i, '')
+             .replace(/\s*[-–:|]?\s*(?:phần|season|ss|part|\bp\.)\s*\d+\s*/i, '')
+             .replace(/[-–:|]+$/, '')
              .trim();
 };
 
@@ -645,7 +646,35 @@ export const fetchMovieDetail = async (slug: string) => {
     throw new Error('All sources failed or movie not found');
   }
 
-  // 2. For any source that failed (404 due to different slugs), try searching by name
+  // 2. For any source that failed (404 due to different slugs), try searching by name with strict verification
+  const findConfidentMatch = (items: any[]) => {
+    const baseSeason = getSeasonNumber(baseMovie.name) || getSeasonNumber(baseMovie.original_name);
+    const baseOrig = normalizeName(baseMovie.original_name);
+    const baseName = normalizeName(baseMovie.name);
+    const baseOrigRoot = normalizeName(getBaseName(baseMovie.original_name));
+    const baseNameRoot = normalizeName(getBaseName(baseMovie.name));
+    const baseYear = Number(baseMovie.year) || 0;
+
+    return items.find((item: any) => {
+      const itemSeason = getSeasonNumber(item.name) || getSeasonNumber(item.original_name);
+      if (baseSeason !== itemSeason) return false;
+
+      const itemYear = Number(item.year) || 0;
+      if (baseYear > 1900 && itemYear > 1900 && Math.abs(baseYear - itemYear) > 1) return false;
+
+      const itemOrig = normalizeName(item.original_name);
+      const itemName = normalizeName(item.name);
+      const itemOrigRoot = normalizeName(getBaseName(item.original_name));
+      const itemNameRoot = normalizeName(getBaseName(item.name));
+
+      if (baseOrig && itemOrig && itemOrig === baseOrig) return true;
+      if (baseName && itemName && itemName === baseName) return true;
+      if (baseOrigRoot && itemOrigRoot && itemOrigRoot === baseOrigRoot) return true;
+      if (baseNameRoot && itemNameRoot && itemNameRoot === baseNameRoot) return true;
+      return false;
+    });
+  };
+
   const tryFallbackSearch = async (
     hasSource: boolean, 
     sourceName: string, 
@@ -654,24 +683,28 @@ export const fetchMovieDetail = async (slug: string) => {
   ) => {
     if (hasSource || !baseMovie) return;
     try {
-      const keyword = baseMovie.original_name || baseMovie.name;
-      if (!keyword) return;
+      const primaryKw = (baseMovie.original_name || baseMovie.name || '').trim();
+      if (!primaryKw) return;
 
-      const searchRes = await fetchWithTimeout(searchFn(keyword), 4000);
+      let match: any = null;
+      const searchRes = await fetchWithTimeout(searchFn(primaryKw), 4000);
       if (searchRes.items && searchRes.items.length > 0) {
-        // Find the most confident match
-        const match = searchRes.items.find((item: any) => 
-          (normalizeName(item.original_name) && normalizeName(item.original_name) === normalizeName(baseMovie.original_name)) ||
-          (normalizeName(item.name) && normalizeName(item.name) === normalizeName(baseMovie.name)) ||
-          (item.slug && item.slug.includes(slug))
-        ) || searchRes.items.find((item: any) => 
-          (normalizeName(getBaseName(item.name)) === normalizeName(getBaseName(baseMovie.name)))
-        ) || searchRes.items[0]; // Fallback
+        match = findConfidentMatch(searchRes.items);
+      }
 
-        if (match && match.slug !== slug) {
-          const detailRes = await fetchWithTimeout(detailFn(match.slug), 4000);
-          processResult({ status: 'fulfilled', value: detailRes }, sourceName);
+      if (!match) {
+        const cleanKw = getBaseName(primaryKw);
+        if (cleanKw && cleanKw !== primaryKw) {
+          const retryRes = await fetchWithTimeout(searchFn(cleanKw), 4000);
+          if (retryRes.items && retryRes.items.length > 0) {
+            match = findConfidentMatch(retryRes.items);
+          }
         }
+      }
+
+      if (match && match.slug !== slug) {
+        const detailRes = await fetchWithTimeout(detailFn(match.slug), 4000);
+        processResult({ status: 'fulfilled', value: detailRes }, sourceName);
       }
     } catch (e) {
       console.warn(`Fallback for ${sourceName} failed:`, e);

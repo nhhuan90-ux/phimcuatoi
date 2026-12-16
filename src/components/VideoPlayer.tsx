@@ -72,7 +72,8 @@ export default function VideoPlayer({
   );
 
   const isVsmovEmbed = Boolean(safeEmbed && safeEmbed.includes('streamvsmov'));
-  const shouldDefaultEmbed = Boolean((forceEmbed || isVsmovEmbed) && safeEmbed);
+  const isLegacyOrTV = isTVInterface || deviceInfo.isTvOrProjector || deviceInfo.isOldBrowser;
+  const shouldDefaultEmbed = Boolean((forceEmbed || (isVsmovEmbed && !isLegacyOrTV)) && safeEmbed);
 
   // Active player mode: 'hls' | 'native' | 'embed'
   const [playerMode, setPlayerMode] = useState<'hls' | 'native' | 'embed'>(() => {
@@ -179,9 +180,26 @@ export default function VideoPlayer({
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      const onNativeError = () => {
+        console.warn('[VideoPlayer] Native HTML5 playback failed on this device, falling back to Hls.js...');
+        videoEl.removeEventListener('error', onNativeError);
+        if (typeof Hls !== 'undefined' && Hls.isSupported()) {
+          setPlayerMode('hls');
+        } else {
+          const switched = onStreamError ? onStreamError() : false;
+          if (!switched && safeEmbed) {
+            setPlayerMode('embed');
+          } else {
+            setErrorMessage('Thiết bị không hỗ trợ phát trực tiếp luồng này.');
+          }
+        }
+      };
+      videoEl.addEventListener('error', onNativeError);
       videoEl.src = safeM3u8;
       videoEl.play().catch(() => {});
-      return;
+      return () => {
+        videoEl.removeEventListener('error', onNativeError);
+      };
     }
 
     // Mode: HLS.js
@@ -435,7 +453,7 @@ export default function VideoPlayer({
             style={{ display: 'block', width: '100%', height: '100%', border: 'none' }}
             allowFullScreen
             allow="autoplay; fullscreen; encrypted-media"
-            {...(isNguoncEmbed ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms', onLoad: triggerBypassGuard })}
+            {...(isNguoncEmbed || isLegacyOrTV ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms', onLoad: triggerBypassGuard })}
             title={title}
           />
         ) : safeM3u8 ? (
@@ -467,7 +485,7 @@ export default function VideoPlayer({
             style={{ display: 'block', width: '100%', height: '100%', border: 'none' }}
             allowFullScreen
             allow="autoplay; fullscreen; encrypted-media"
-            {...(isNguoncEmbed ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms', onLoad: triggerBypassGuard })}
+            {...(isNguoncEmbed || isLegacyOrTV ? {} : { sandbox: 'allow-scripts allow-same-origin allow-forms', onLoad: triggerBypassGuard })}
             title={title}
           />
         ) : (

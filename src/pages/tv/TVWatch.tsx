@@ -19,6 +19,27 @@ export default function TVWatch() {
   const [showOverlay, setShowOverlay] = useState(true);
   const overlayTimer = useRef<any>(null);
   const lastSavedTime = useRef(0);
+  const triedServersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    triedServersRef.current.clear();
+  }, [slug, episode]);
+
+  const handleStreamError = useCallback((): boolean => {
+    if (!movie?.episodes || !currentEpData) return false;
+    const currentIdx = currentEpData.currentServerIdx ?? 0;
+    triedServersRef.current.add(currentIdx);
+    for (let i = 0; i < movie.episodes.length; i++) {
+      if (triedServersRef.current.has(i)) continue;
+      const srv = movie.episodes[i];
+      const matchEp = srv.items?.find((item: any) => item.slug === episode || item.name === currentEpData.name);
+      if (matchEp) {
+        navigate(`/tv/xem-phim/${slug}/${matchEp.slug}?id=${i}`, { replace: true });
+        return true;
+      }
+    }
+    return false;
+  }, [movie, currentEpData, episode, slug, navigate]);
 
   // Auto-hide overlay after 5 seconds
   const resetOverlayTimer = useCallback(() => {
@@ -114,7 +135,7 @@ export default function TVWatch() {
   return (
     <div className="tv-player-container">
       <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10 }}>
-        <VideoPlayer m3u8Url={currentEpData.m3u8} embedUrl={currentEpData.embed} title={movie.name} playerKey={playerKey} initialTime={initialTime} onTimeUpdate={handleTimeUpdate} isTV={true} />
+        <VideoPlayer m3u8Url={currentEpData.m3u8} embedUrl={currentEpData.embed} title={movie.name} playerKey={playerKey} initialTime={initialTime} onTimeUpdate={handleTimeUpdate} onStreamError={handleStreamError} isTV={true} />
       </div>
 
       {/* Overlay */}

@@ -98,10 +98,40 @@ export default function TVMovieDetail() {
           </div>
 
           <div className="tv-detail-meta">
-            <div className="tv-detail-meta-item"><Calendar size={18} style={{color:'#888',marginTop:2}} /><div><div className="tv-detail-meta-label">Năm</div><div className="tv-detail-meta-value">{releaseYear}</div></div></div>
+            <div className="tv-detail-meta-item">
+              <Calendar size={18} style={{color:'#888',marginTop:2}} />
+              <div>
+                <div className="tv-detail-meta-label">Năm</div>
+                <div className="tv-detail-meta-value">
+                  {releaseYear && /^\d{4}$/.test(String(releaseYear)) ? (
+                    <TVFocusable link={`/tv/nam-phat-hanh/${releaseYear}`} className="tv-ep-btn" focusClassName="tv-ep-focus" style={{padding:'4px 10px',fontSize:14}}>{releaseYear}</TVFocusable>
+                  ) : releaseYear}
+                </div>
+              </div>
+            </div>
             <div className="tv-detail-meta-item"><Clock size={18} style={{color:'#888',marginTop:2}} /><div><div className="tv-detail-meta-label">Thời lượng</div><div className="tv-detail-meta-value">{movie.time||'N/A'}</div></div></div>
-            <div className="tv-detail-meta-item"><Globe size={18} style={{color:'#888',marginTop:2}} /><div><div className="tv-detail-meta-label">Quốc gia</div><div className="tv-detail-meta-value">{countries.map((c:any)=>c.name).join(', ')||'N/A'}</div></div></div>
-            <div className="tv-detail-meta-item"><Film size={18} style={{color:'#888',marginTop:2}} /><div><div className="tv-detail-meta-label">Thể loại</div><div className="tv-detail-meta-value">{genres.map((g:any)=>g.name).join(', ')||'N/A'}</div></div></div>
+            <div className="tv-detail-meta-item">
+              <Globe size={18} style={{color:'#888',marginTop:2}} />
+              <div>
+                <div className="tv-detail-meta-label">Quốc gia</div>
+                <div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:4}}>
+                  {countries.length > 0 ? countries.map((c:any) => (
+                    <TVFocusable key={c.id||c.slug||c.name} link={c.slug ? `/tv/quoc-gia/${c.slug}` : `/tv/tim-kiem?keyword=${encodeURIComponent(c.name)}`} className="tv-ep-btn" focusClassName="tv-ep-focus" style={{padding:'4px 10px',fontSize:14}}>{c.name}</TVFocusable>
+                  )) : 'N/A'}
+                </div>
+              </div>
+            </div>
+            <div className="tv-detail-meta-item">
+              <Film size={18} style={{color:'#888',marginTop:2}} />
+              <div>
+                <div className="tv-detail-meta-label">Thể loại</div>
+                <div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:4}}>
+                  {genres.length > 0 ? genres.map((g:any) => (
+                    <TVFocusable key={g.id||g.slug} link={`/tv/the-loai/${g.slug}`} className="tv-ep-btn" focusClassName="tv-ep-focus" style={{padding:'4px 10px',fontSize:14}}>{g.name}</TVFocusable>
+                  )) : 'N/A'}
+                </div>
+              </div>
+            </div>
           </div>
 
           <div style={{marginBottom:32}}>
@@ -110,8 +140,22 @@ export default function TVMovieDetail() {
           </div>
 
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:24,marginBottom:32}}>
-            <div><h3 style={{fontSize:18,fontWeight:800,marginBottom:8,borderLeft:'4px solid #dc2626',paddingLeft:12}}>Đạo diễn</h3><p style={{color:'#ccc'}}>{movie.director||'N/A'}</p></div>
-            <div><h3 style={{fontSize:18,fontWeight:800,marginBottom:8,borderLeft:'4px solid #dc2626',paddingLeft:12}}>Diễn viên</h3><p style={{color:'#ccc'}}>{movie.casts||'N/A'}</p></div>
+            <div>
+              <h3 style={{fontSize:18,fontWeight:800,marginBottom:8,borderLeft:'4px solid #dc2626',paddingLeft:12}}>Đạo diễn</h3>
+              <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+                {movie.director && !/đang cập nhật/i.test(movie.director) ? movie.director.split(',').map((d:string)=>d.trim()).filter(Boolean).map((name:string, idx:number) => (
+                  <TVFocusable key={`${name}-${idx}`} link={`/tv/tim-kiem?keyword=${encodeURIComponent(name)}`} className="tv-ep-btn" focusClassName="tv-ep-focus" style={{padding:'4px 12px',fontSize:14}}>{name}</TVFocusable>
+                )) : <p style={{color:'#ccc'}}>N/A</p>}
+              </div>
+            </div>
+            <div>
+              <h3 style={{fontSize:18,fontWeight:800,marginBottom:8,borderLeft:'4px solid #dc2626',paddingLeft:12}}>Diễn viên</h3>
+              <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
+                {movie.casts && !/đang cập nhật/i.test(movie.casts) ? movie.casts.split(',').map((c:string)=>c.trim()).filter(Boolean).map((name:string, idx:number) => (
+                  <TVFocusable key={`${name}-${idx}`} link={`/tv/tim-kiem?keyword=${encodeURIComponent(name)}`} className="tv-ep-btn" focusClassName="tv-ep-focus" style={{padding:'4px 12px',fontSize:14}}>{name}</TVFocusable>
+                )) : <p style={{color:'#ccc'}}>N/A</p>}
+              </div>
+            </div>
           </div>
 
           {movie.episodes?.length > 0 && (

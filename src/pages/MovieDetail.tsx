@@ -164,38 +164,67 @@ export default function MovieDetail() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-4 gap-x-8 mb-8 text-sm">
               <div className="flex items-start gap-2">
-                <Calendar className="text-gray-400 mt-0.5" size={18} />
+                <Calendar className="text-gray-400 mt-0.5 shrink-0" size={18} />
                 <div>
                   <span className="text-gray-400 block mb-1">Năm phát hành</span>
-                  <span className="font-medium">{releaseYear}</span>
+                  {releaseYear && releaseYear !== 'N/A' && /^\d{4}$/.test(String(releaseYear)) ? (
+                    <Link
+                      to={`/nam-phat-hanh/${releaseYear}`}
+                      className="inline-block bg-[#232329] hover:bg-red-600 text-gray-200 hover:text-white px-2.5 py-1 rounded text-xs font-medium transition-colors"
+                    >
+                      {releaseYear}
+                    </Link>
+                  ) : (
+                    <span className="font-medium">{releaseYear}</span>
+                  )}
                 </div>
               </div>
               <div className="flex items-start gap-2">
-                <Clock className="text-gray-400 mt-0.5" size={18} />
+                <Clock className="text-gray-400 mt-0.5 shrink-0" size={18} />
                 <div>
                   <span className="text-gray-400 block mb-1">Thời lượng</span>
                   <span className="font-medium">{movie.time || 'Đang cập nhật'}</span>
                 </div>
               </div>
               <div className="flex items-start gap-2">
-                <Globe className="text-gray-400 mt-0.5" size={18} />
+                <Globe className="text-gray-400 mt-0.5 shrink-0" size={18} />
                 <div>
                   <span className="text-gray-400 block mb-1">Quốc gia</span>
-                  <span className="font-medium">{countries.map((c: any) => c.name).join(', ') || 'Đang cập nhật'}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {countries.length > 0 ? (
+                      countries.map((c: any) => (
+                        <Link
+                          key={c.id || c.slug || c.name}
+                          to={c.slug ? `/quoc-gia/${c.slug}` : `/tim-kiem?keyword=${encodeURIComponent(c.name)}`}
+                          className="bg-[#232329] hover:bg-red-600 text-gray-200 hover:text-white px-2.5 py-1 rounded text-xs font-medium transition-colors"
+                        >
+                          {c.name}
+                        </Link>
+                      ))
+                    ) : (
+                      <span className="font-medium">Đang cập nhật</span>
+                    )}
+                  </div>
                 </div>
               </div>
               <div className="flex items-start gap-2">
-                <Film className="text-gray-400 mt-0.5" size={18} />
+                <Film className="text-gray-400 mt-0.5 shrink-0" size={18} />
                 <div>
                   <span className="text-gray-400 block mb-1">Thể loại</span>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex flex-wrap gap-1.5">
                     {genres.length > 0 ? (
                       genres.map((g: any) => (
-                        <Link key={g.id || g.slug} to={`/the-loai/${g.slug}`} className="text-red-500 hover:underline">
+                        <Link
+                          key={g.id || g.slug}
+                          to={`/the-loai/${g.slug}`}
+                          className="bg-[#232329] hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1 rounded text-xs font-medium transition-colors"
+                        >
                           {g.name}
                         </Link>
-                      )).reduce((prev: any, curr: any) => [prev, ', ', curr])
-                    ) : 'Đang cập nhật'}
+                      ))
+                    ) : (
+                      <span className="font-medium">Đang cập nhật</span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -212,11 +241,39 @@ export default function MovieDetail() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
               <div>
                 <h3 className="text-lg font-bold mb-3 border-l-4 border-red-600 pl-3">Đạo diễn</h3>
-                <p className="text-gray-300">{movie.director || 'Đang cập nhật'}</p>
+                <div className="flex flex-wrap gap-2">
+                  {movie.director && !/đang cập nhật/i.test(movie.director) ? (
+                    movie.director.split(',').map((d: string) => d.trim()).filter(Boolean).map((directorName: string, i: number) => (
+                      <Link
+                        key={`${directorName}-${i}`}
+                        to={`/tim-kiem?keyword=${encodeURIComponent(directorName)}`}
+                        className="bg-[#232329] hover:bg-red-600 text-gray-200 hover:text-white px-3 py-1.5 rounded-full text-xs font-medium transition-colors border border-white/10 hover:border-red-500"
+                      >
+                        {directorName}
+                      </Link>
+                    ))
+                  ) : (
+                    <p className="text-gray-400 text-sm">Đang cập nhật</p>
+                  )}
+                </div>
               </div>
               <div>
                 <h3 className="text-lg font-bold mb-3 border-l-4 border-red-600 pl-3">Diễn viên</h3>
-                <p className="text-gray-300">{movie.casts || 'Đang cập nhật'}</p>
+                <div className="flex flex-wrap gap-2">
+                  {movie.casts && !/đang cập nhật/i.test(movie.casts) ? (
+                    movie.casts.split(',').map((c: string) => c.trim()).filter(Boolean).map((castName: string, i: number) => (
+                      <Link
+                        key={`${castName}-${i}`}
+                        to={`/tim-kiem?keyword=${encodeURIComponent(castName)}`}
+                        className="bg-[#232329] hover:bg-red-600 text-gray-200 hover:text-white px-3 py-1.5 rounded-full text-xs font-medium transition-colors border border-white/10 hover:border-red-500"
+                      >
+                        {castName}
+                      </Link>
+                    ))
+                  ) : (
+                    <p className="text-gray-400 text-sm">Đang cập nhật</p>
+                  )}
+                </div>
               </div>
             </div>
 

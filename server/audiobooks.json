@@ -1,5 +1,65 @@
 [
   {
+    "id": "book-1797399882047-15yGLq",
+    "title": "Rạp chiếu phim thời gian",
+    "author": "Diêu Dao",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Rạp chiếu phim thời gian\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_15yGLq13l2jo7W4AxYWgJ73FnXpEesu6j",
+        "title": "Rạp chiếu phim thời gian",
+        "driveUrl": "https://drive.google.com/file/d/15yGLq13l2jo7W4AxYWgJ73FnXpEesu6j/view",
+        "driveId": "15yGLq13l2jo7W4AxYWgJ73FnXpEesu6j"
+      }
+    ],
+    "createdAt": "2026-12-16T05:44:42.047Z",
+    "updatedAt": "2026-12-16T05:44:42.047Z"
+  },
+  {
+    "id": "book-1797399882047-12ukOe",
+    "title": "Lưỡi",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Lưỡi\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_12ukOeJQDKIkctoeAtxXkPyZtPX-cFugY",
+        "title": "Lưỡi",
+        "driveUrl": "https://drive.google.com/file/d/12ukOeJQDKIkctoeAtxXkPyZtPX-cFugY/view",
+        "driveId": "12ukOeJQDKIkctoeAtxXkPyZtPX-cFugY"
+      }
+    ],
+    "createdAt": "2026-12-16T05:44:42.047Z",
+    "updatedAt": "2026-12-16T05:44:42.047Z"
+  },
+  {
+    "id": "book-1797399882046-1fyjbM",
+    "title": "Báo đen trong đêm",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"Báo đen trong đêm\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_1fyjbMEqww0MkQwz6kwENCXJX75z5TPFB",
+        "title": "Báo đen trong đêm",
+        "driveUrl": "https://drive.google.com/file/d/1fyjbMEqww0MkQwz6kwENCXJX75z5TPFB/view",
+        "driveId": "1fyjbMEqww0MkQwz6kwENCXJX75z5TPFB"
+      }
+    ],
+    "createdAt": "2026-12-16T05:44:42.046Z",
+    "updatedAt": "2026-12-16T05:44:42.047Z"
+  },
+  {
     "id": "book-1797134802299-16hl1q",
     "title": "Núi Chuột Chết",
     "author": "Nhiều tác giả",

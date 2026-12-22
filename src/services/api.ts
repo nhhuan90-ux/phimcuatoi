@@ -549,61 +549,68 @@ const obbSearch = async (keyword: string) => {
 // PUBLIC API — Auto-failover & Merging
 // =====================================================
 
-export const fetchMovies = async (endpoint: string, page: number = 1) => {
-  const results = await Promise.allSettled([
-    fetchWithTimeout(phimapiFetchList(endpoint, page), 6000),
-    fetchWithTimeout(vsmovFetchList(endpoint, page), 6000),
-    fetchWithTimeout(nguoncFetchList(endpoint, page), 6000)
-  ]);
-  
+const normSeason = (s: number | null) => (s === null ? 1 : s);
+
+const isSameMovie = (a: any, b: any): boolean => {
+  if (a.slug === b.slug) return true;
+
+  const aSeason = normSeason(getSeasonNumber(a.name) || getSeasonNumber(a.original_name));
+  const bSeason = normSeason(getSeasonNumber(b.name) || getSeasonNumber(b.original_name));
+  if (aSeason !== bSeason) return false;
+
+  const aYear = Number(a.year) || 0;
+  const bYear = Number(b.year) || 0;
+  if (aYear > 1900 && bYear > 1900 && Math.abs(aYear - bYear) > 1) return false;
+
+  const aOrig = normalizeName(a.original_name);
+  const bOrig = normalizeName(b.original_name);
+  const aName = normalizeName(a.name);
+  const bName = normalizeName(b.name);
+  if (aOrig && bOrig && aOrig === bOrig) return true;
+  if (aName && bName && aName === bName) return true;
+
+  const aBaseOrig = normalizeName(getBaseName(a.original_name));
+  const bBaseOrig = normalizeName(getBaseName(b.original_name));
+  const aBaseName = normalizeName(getBaseName(a.name));
+  const bBaseName = normalizeName(getBaseName(b.name));
+  return Boolean(
+    (aBaseOrig && bBaseOrig && aBaseOrig === bBaseOrig) ||
+    (aBaseName && bBaseName && aBaseName === bBaseName)
+  );
+};
+
+const mergeUniqueMovieItems = (results: PromiseSettledResult<any>[], contextLabel: string) => {
   const allItems: any[] = [];
-  const slugs = new Set();
-  let latestPagination = null;
-  
+  const slugs = new Set<string>();
+  let latestPagination: any = null;
+
   results.forEach((res) => {
     if (res.status === 'fulfilled' && res.value?.items) {
       if (!latestPagination && res.value.pagination) {
         latestPagination = res.value.pagination;
       }
       res.value.items.forEach((item: any) => {
-        // 1. Strict deduplication based on exact/normalized original name
-        let isRefused = false;
-        const normOrigName = normalizeName(item.original_name);
-        const normName = normalizeName(item.name);
-        const baseNormName = normalizeName(getBaseName(item.name));
-        const baseNormOrigName = normalizeName(getBaseName(item.original_name));
-        const itemSeason = getSeasonNumber(item.name) || getSeasonNumber(item.original_name);
-
-        const existing = allItems.find(i => {
-           if (i.slug === item.slug) return true;
-           const iNormOrigName = normalizeName(i.original_name);
-           const iNormName = normalizeName(i.name);
-           if (iNormOrigName && normOrigName && iNormOrigName === normOrigName) return true;
-           if (iNormName && normName && iNormName === normName) return true;
-           
-           // Deduplicate across sources only when base titles match AND season numbers match
-           const iBaseNormName = normalizeName(getBaseName(i.name));
-           const iBaseNormOrigName = normalizeName(getBaseName(i.original_name));
-           const iSeason = getSeasonNumber(i.name) || getSeasonNumber(i.original_name);
-           if ((baseNormName && iBaseNormName && baseNormName === iBaseNormName) ||
-               (baseNormOrigName && iBaseNormOrigName && baseNormOrigName === iBaseNormOrigName)) {
-             if (itemSeason === iSeason) return true;
-           }
-           
-           return false;
-        });
-
-        if (!existing && !slugs.has(item.slug)) {
+        if (!slugs.has(item.slug) && !allItems.some(i => isSameMovie(i, item))) {
           slugs.add(item.slug);
           allItems.push(item);
         }
       });
     } else if (res.status === 'rejected') {
-      console.warn('One of the apis failed to fetch movies', res.reason);
+      console.warn(`One of the ${contextLabel} failed`, res.reason);
     }
   });
 
   return { items: allItems, pagination: latestPagination };
+};
+
+export const fetchMovies = async (endpoint: string, page: number = 1) => {
+  const results = await Promise.allSettled([
+    fetchWithTimeout(phimapiFetchList(endpoint, page), 6000),
+    fetchWithTimeout(vsmovFetchList(endpoint, page), 6000),
+    fetchWithTimeout(nguoncFetchList(endpoint, page), 6000)
+  ]);
+
+  return mergeUniqueMovieItems(results, 'apis');
 };
 
 export const fetchMovieDetail = async (slug: string) => {
@@ -730,47 +737,7 @@ export const searchMovies = async (keyword: string) => {
     fetchWithTimeout(vsmovSearch(keyword), 6000),
     fetchWithTimeout(nguoncSearch(keyword), 6000)
   ]);
-  
-  const allItems: any[] = [];
-  const slugs = new Set();
-  
-  results.forEach((res) => {
-    if (res.status === 'fulfilled' && res.value?.items) {
-      res.value.items.forEach((item: any) => {
-        const normOrigName = normalizeName(item.original_name);
-        const normName = normalizeName(item.name);
-        const baseNormName = normalizeName(getBaseName(item.name));
-        const baseNormOrigName = normalizeName(getBaseName(item.original_name));
-        const itemSeason = getSeasonNumber(item.name) || getSeasonNumber(item.original_name);
 
-        const existing = allItems.find(i => {
-           if (i.slug === item.slug) return true;
-           const iNormOrigName = normalizeName(i.original_name);
-           const iNormName = normalizeName(i.name);
-           if (iNormOrigName && normOrigName && iNormOrigName === normOrigName) return true;
-           if (iNormName && normName && iNormName === normName) return true;
-           
-           // Deduplicate across sources only when base titles match AND season numbers match
-           const iBaseNormName = normalizeName(getBaseName(i.name));
-           const iBaseNormOrigName = normalizeName(getBaseName(i.original_name));
-           const iSeason = getSeasonNumber(i.name) || getSeasonNumber(i.original_name);
-           if ((baseNormName && iBaseNormName && baseNormName === iBaseNormName) ||
-               (baseNormOrigName && iBaseNormOrigName && baseNormOrigName === iBaseNormOrigName)) {
-             if (itemSeason === iSeason) return true;
-           }
-           
-           return false;
-        });
-
-        if (!existing && !slugs.has(item.slug)) {
-          slugs.add(item.slug);
-          allItems.push(item);
-        }
-      });
-    } else if (res.status === 'rejected') {
-      console.warn('One of the search apis failed', res.reason);
-    }
-  });
-
-  return { items: allItems };
+  const { items } = mergeUniqueMovieItems(results, 'search apis');
+  return { items };
 };

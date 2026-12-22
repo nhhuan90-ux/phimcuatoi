@@ -648,7 +648,8 @@ export const fetchMovieDetail = async (slug: string) => {
 
   // 2. For any source that failed (404 due to different slugs), try searching by name with strict verification
   const findConfidentMatch = (items: any[]) => {
-    const baseSeason = getSeasonNumber(baseMovie.name) || getSeasonNumber(baseMovie.original_name);
+    const normSeason = (s: number | null) => (s === null ? 1 : s);
+    const baseSeason = normSeason(getSeasonNumber(baseMovie.name) || getSeasonNumber(baseMovie.original_name));
     const baseOrig = normalizeName(baseMovie.original_name);
     const baseName = normalizeName(baseMovie.name);
     const baseOrigRoot = normalizeName(getBaseName(baseMovie.original_name));
@@ -656,7 +657,7 @@ export const fetchMovieDetail = async (slug: string) => {
     const baseYear = Number(baseMovie.year) || 0;
 
     return items.find((item: any) => {
-      const itemSeason = getSeasonNumber(item.name) || getSeasonNumber(item.original_name);
+      const itemSeason = normSeason(getSeasonNumber(item.name) || getSeasonNumber(item.original_name));
       if (baseSeason !== itemSeason) return false;
 
       const itemYear = Number(item.year) || 0;

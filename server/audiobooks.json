@@ -1,5 +1,25 @@
 [
   {
+    "id": "book-1798223504221-128xZR",
+    "title": "100 vụ án mạng",
+    "author": "Nhiều tác giả",
+    "narrator": "Diễn đọc Audio",
+    "category": "Sách nói",
+    "description": "Tác phẩm \"100 vụ án mạng\" cập nhật trực tiếp từ thư mục gốc Google Drive.",
+    "cover": "",
+    "folderId": "",
+    "chapters": [
+      {
+        "id": "c_128xZRnfI-8Nqghj4MrIvutvlzlS1g_RW",
+        "title": "100 vụ án mạng",
+        "driveUrl": "https://drive.google.com/file/d/128xZRnfI-8Nqghj4MrIvutvlzlS1g_RW/view",
+        "driveId": "128xZRnfI-8Nqghj4MrIvutvlzlS1g_RW"
+      }
+    ],
+    "createdAt": "2026-12-25T18:31:44.221Z",
+    "updatedAt": "2026-12-25T18:31:44.221Z"
+  },
+  {
     "id": "book-1797740517295-1jAc1T",
     "title": "Bệnh Viện Số 444",
     "author": "Kinh Dị",

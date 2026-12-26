@@ -150,14 +150,16 @@ export default {
 
       const buildCandidateUrls = (rawUrl) => {
         const list = [rawUrl];
-        if (/vlxx\.(phd|ms|app|xyz)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/vlxx\.(phd|ms|app|xyz)/i, 'vlxx.net'));
+        if (/vlxx\.(phd|ms|app|xyz|luxe)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/vlxx\.(phd|ms|app|xyz|luxe)/i, 'vlxx.net'));
         }
-        if (/javhdz\.(life|cam|page|one|la|red|link|ac)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac)/i, 'javhdz.sh'));
+        if (/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to)/i, 'javhdz.to'));
+          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to)/i, 'javhdz.sh'));
         }
-        if (/subjav\.(asia|casa|me|bike|blog)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/subjav\.(asia|casa|me|bike|blog)/i, 'subjav.baby'));
+        if (/subjav\.(asia|casa|me|bike|blog|baby|video)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/subjav\.(asia|casa|me|bike|blog|baby|video)/i, 'subjav.video'));
+          list.push(rawUrl.replace(/subjav\.(asia|casa|me|bike|blog|baby|video)/i, 'subjav.baby'));
         }
         if (/javsub\.(blog|net|com|xyz)/i.test(rawUrl)) {
           list.push(rawUrl.replace(/javsub\.(blog|net|com|xyz)/i, 'javsubnet.com'));
@@ -204,25 +206,37 @@ export default {
         let referer = url.searchParams.get('referer');
         if (!referer) {
           if (targetUrl.includes('tiktokcdn.top') || targetUrl.includes('javhdz')) {
-            referer = 'https://javhdz.sh/';
-          } else if (targetUrl.includes('vcast') || targetUrl.includes('sdeli') || targetUrl.includes('streamforester') || targetUrl.includes('wogplayer') || targetUrl.includes('bk11cba')) {
+            referer = 'https://javhdz.to/';
+          } else if (targetUrl.includes('vcast') || targetUrl.includes('sdeli') || targetUrl.includes('streamforester') || targetUrl.includes('wogplayer') || targetUrl.includes('mic13za') || targetUrl.includes('hubswiz') || targetUrl.includes('bk11cba')) {
             referer = 'https://wogplayer.top/';
           } else if (targetUrl.includes('gooqlevideo') || targetUrl.includes('vlstream') || targetUrl.includes('vlxx')) {
             referer = 'https://play.vlstream.net/';
           } else if (targetUrl.includes('subjav')) {
-            referer = 'https://subjav.baby/';
+            referer = 'https://subjav.video/';
           } else {
             referer = targetUrl;
           }
         }
 
-        const upstream = await fetch(targetUrl, {
+        const fetchWithReferer = (ref) => fetch(targetUrl, {
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-            'Referer': referer,
-            'Origin': (() => { try { return new URL(referer).origin; } catch { return ''; } })()
+            'Referer': ref,
+            'Origin': (() => { try { return new URL(ref).origin; } catch { return ''; } })()
           }
         });
+
+        let upstream = await fetchWithReferer(referer);
+
+        // Auto-retry with javhdz.to / javhdz.sh if JAVHDz CDN rejects stale referer with 403
+        if (upstream.status === 403 && (targetUrl.includes('tiktokcdn.top') || targetUrl.includes('javhdz'))) {
+          const altRef = referer.includes('javhdz.to') ? 'https://javhdz.sh/' : 'https://javhdz.to/';
+          const retryRes = await fetchWithReferer(altRef);
+          if (retryRes.ok) {
+            upstream = retryRes;
+            referer = altRef;
+          }
+        }
 
         if (!upstream.ok) {
           return new Response(`Upstream error: ${upstream.status}`, { status: upstream.status, headers: { 'Access-Control-Allow-Origin': '*' } });
@@ -237,21 +251,24 @@ export default {
             return new Response('Invalid m3u8 response', { status: 502, headers: { 'Access-Control-Allow-Origin': '*' } });
           }
           const baseUrl = targetUrl.substring(0, targetUrl.lastIndexOf('/') + 1);
+          const resolveRelative = (raw) => {
+            if (raw.startsWith('http')) return raw;
+            if (raw.startsWith('/')) {
+              try { return new URL(targetUrl).origin + raw; } catch { return baseUrl + raw; }
+            }
+            return baseUrl + raw;
+          };
           const lines = text.split('\n').map(line => {
             const trimmed = line.trim();
-            if (!trimmed || trimmed.startsWith('#')) return line;
-            let segUrl = trimmed;
-            if (!segUrl.startsWith('http')) {
-              if (segUrl.startsWith('/')) {
-                try {
-                  segUrl = new URL(targetUrl).origin + segUrl;
-                } catch (e) {
-                  segUrl = baseUrl + segUrl;
-                }
-              } else {
-                segUrl = baseUrl + segUrl;
-              }
+            if (!trimmed) return line;
+            if (trimmed.startsWith('#EXT-X-KEY') && trimmed.includes('URI="')) {
+              return trimmed.replace(/URI="([^"]+)"/, (_, uri) => {
+                const absKey = resolveRelative(uri);
+                return `URI="/api/proxy/hls?url=${encodeURIComponent(absKey)}&referer=${encodeURIComponent(referer)}"`;
+              });
             }
+            if (trimmed.startsWith('#')) return line;
+            const segUrl = resolveRelative(trimmed);
             return `/api/proxy/hls?url=${encodeURIComponent(segUrl)}&referer=${encodeURIComponent(referer)}`;
           });
           return new Response(lines.join('\n'), {
@@ -436,71 +453,131 @@ export default {
         return new Response(JSON.stringify({ url: `/api/embed/javtiful/${id.toUpperCase()}`, type: 'iframe' }), { headers: corsHeaders });
       }
 
-      // 3. JAVSub (Direct clean HLS stream via wogplayer API config)
+      // 3. JAVSub (Direct clean HLS stream via javsubnet.com -> wogplayer / vcast)
       if (source === 'javsub') {
         let hash = id;
+        let activeDomain = 'javsubnet.com';
+        const passedLink = url.searchParams.get('link');
+
         if (!/^[a-f0-9]{20,}$/.test(hash)) {
-          const jDomains = ['javsub.blog', 'javsub.xyz'];
-          for (const jd of jDomains) {
+          const candidatePages = [];
+          if (passedLink && passedLink.startsWith('http')) {
+            candidatePages.push(passedLink);
             try {
-              const pageRes = await fetch(`https://${jd}/phim-sex/${encodeURIComponent(id)}`, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Referer': `https://${jd}/` }
+              const u = new URL(passedLink);
+              u.hostname = 'javsubnet.com';
+              candidatePages.push(u.toString());
+            } catch (e) {}
+          }
+          const jDomains = ['javsubnet.com', 'javsub.blog', 'javsub.xyz'];
+          for (const jd of jDomains) {
+            candidatePages.push(`https://${jd}/phim-sex/${encodeURIComponent(id)}`);
+          }
+
+          for (const pageUrl of [...new Set(candidatePages)]) {
+            try {
+              const pageOrigin = new URL(pageUrl).origin;
+              const pageRes = await fetch(pageUrl, {
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+                  'Referer': `${pageOrigin}/`
+                }
               });
               if (pageRes.ok) {
                 const html = await pageRes.text();
-                const m = html.match(/\/videos\/([a-f0-9]+)\//);
-                if (m) { hash = m[1]; break; }
+                const m = html.match(/\/videos\/([a-f0-9]{16,})\//i);
+                if (m) {
+                  hash = m[1];
+                  activeDomain = new URL(pageUrl).hostname;
+                  break;
+                }
               }
             } catch (e) {}
           }
         }
 
-        if (/^[a-f0-9]{20,}$/.test(hash)) {
-          try {
-            const cfgRes = await fetch(`https://wogplayer.top/videos/${hash}/config?d=javsub.blog`, {
-              method: 'POST',
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Referer': 'https://javsub.blog/',
-                'Origin': 'https://javsub.blog'
+        if (/^[a-f0-9]{16,}$/i.test(hash)) {
+          const tryWogplayer = async () => {
+            try {
+              const cfgRes = await fetch(`https://wogplayer.top/videos/${hash}/config?d=${encodeURIComponent(activeDomain)}`, {
+                method: 'POST',
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+                  'Referer': `https://${activeDomain}/`,
+                  'Origin': `https://${activeDomain}`
+                }
+              });
+              if (cfgRes.ok) {
+                const cfgData = await cfgRes.json();
+                const m3u8 = cfgData.sources?.[0]?.file;
+                if (m3u8) {
+                  const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(m3u8)}&referer=${encodeURIComponent('https://wogplayer.top/')}`;
+                  return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+                }
               }
-            });
-            if (cfgRes.ok) {
-              const cfgData = await cfgRes.json();
-              const m3u8 = cfgData.sources?.[0]?.file;
-              if (m3u8) {
-                const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(m3u8)}&referer=${encodeURIComponent('https://wogplayer.top/')}`;
-                return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+            } catch (e) {}
+            return null;
+          };
+
+          const tryVcast = async () => {
+            try {
+              const vcastM3u8 = `https://vcast.name/videos/${hash}/master.m3u8`;
+              const vRes = await fetch(vcastM3u8, {
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                  'Referer': 'https://vcast.name/'
+                }
+              });
+              if (vRes.ok) {
+                const txt = await vRes.text();
+                if (txt.includes('#EXTM3U')) {
+                  const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(vcastM3u8)}&referer=${encodeURIComponent('https://vcast.name/')}`;
+                  return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+                }
               }
-            }
-          } catch (e) {}
+            } catch (e) {}
+            return null;
+          };
+
+          const primary = server === '2' ? await tryVcast() : await tryWogplayer();
+          if (primary) return primary;
+          const secondary = server === '2' ? await tryWogplayer() : await tryVcast();
+          if (secondary) return secondary;
         }
         return new Response(JSON.stringify({ url: `/api/embed/javsub/${encodeURIComponent(hash || id)}`, type: 'iframe' }), { headers: corsHeaders });
       }
 
-      // 4. SubJAV (Direct HLS from subjav.baby)
+      // 4. SubJAV (Direct HLS from subjav.video / subjav.baby)
       if (source === 'subjav') {
-        try {
-          const pRes = await fetch(`https://subjav.baby/wp-json/ecyihz/v1/player/?id=${encodeURIComponent(id)}&server=${encodeURIComponent(server)}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://subjav.baby/' }
-          });
-          if (pRes.ok) {
-            const pData = await pRes.json();
-            if (pData && pData.data) {
-              const mMatch = pData.data.match(/file:\s*['"](https?:\/\/[^'"]+\.m3u8)['"]/i);
-              if (mMatch) {
-                const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(mMatch[1])}&referer=${encodeURIComponent('https://subjav.baby/')}`;
-                return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+        const subjavDomains = ['subjav.video', 'subjav.baby'];
+        for (const sd of subjavDomains) {
+          try {
+            const pRes = await fetch(`https://${sd}/wp-json/ecyihz/v1/player/?id=${encodeURIComponent(id)}&server=${encodeURIComponent(server)}`, {
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+                'Referer': `https://${sd}/`
+              }
+            });
+            if (pRes.ok) {
+              const pData = await pRes.json();
+              if (pData && pData.data) {
+                const mMatch = pData.data.match(/file:\s*['"](https?:\/\/[^'"]+\.m3u8[^'"]*)['"]/i)
+                  || pData.data.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
+                const m3u8Url = mMatch ? (mMatch[1] || mMatch[0]) : null;
+                if (m3u8Url) {
+                  const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(m3u8Url)}&referer=${encodeURIComponent(`https://${sd}/`)}`;
+                  return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+                }
               }
             }
-          }
-        } catch (e) {}
-        return new Response(JSON.stringify({ url: `https://subjav.baby/player/${encodeURIComponent(id)}/`, type: 'iframe' }), { headers: corsHeaders });
+          } catch (e) {}
+        }
+        return new Response(JSON.stringify({ url: `https://subjav.video/player/${encodeURIComponent(id)}/`, type: 'iframe' }), { headers: corsHeaders });
       }
 
-      // 5. JAVHDz (Stream HLS decoded from javhdz.sh/page/life atob or direct m3u8)
+      // 5. JAVHDz (Stream HLS decoded from javhdz.to / javhdz.sh atob or direct m3u8)
       if (source === 'javhdz') {
-        const jDomains = ['javhdz.sh', 'javhdz.page', 'javhdz.cam', 'javhdz.one', 'javhdz.life', 'javhdz.la'];
+        const jDomains = ['javhdz.to', 'javhdz.sh', 'javhdz.page', 'javhdz.cam', 'javhdz.one', 'javhdz.life', 'javhdz.la'];
         const passedLink = url.searchParams.get('link');
         const candidatePages = [];
         if (passedLink && passedLink.startsWith('http')) {
@@ -528,19 +605,25 @@ export default {
             });
             if (jRes.ok) {
               const jHtml = await jRes.text();
+              let foundStream = null;
               const atobMatches = [...jHtml.matchAll(/atob\(\s*["']([^"']+)["']\s*\)/g)];
               for (const m of atobMatches) {
                 try {
                   const stream = atob(m[1]);
                   if (stream && stream.startsWith('http')) {
-                    const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(stream)}&referer=${encodeURIComponent(origin + '/')}`;
-                    return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+                    foundStream = stream;
+                    break;
                   }
                 } catch (e) {}
               }
-              const m3u8Match = jHtml.match(/https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/i);
-              if (m3u8Match) {
-                const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(m3u8Match[0])}&referer=${encodeURIComponent(origin + '/')}`;
+              if (!foundStream) {
+                const m3u8Match = jHtml.match(/https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/i);
+                if (m3u8Match) foundStream = m3u8Match[0];
+              }
+              if (foundStream) {
+                // tiktokcdn.top requires https://javhdz.to/ as Referer
+                const streamReferer = foundStream.includes('tiktokcdn.top') ? 'https://javhdz.to/' : `${origin}/`;
+                const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(foundStream)}&referer=${encodeURIComponent(streamReferer)}`;
                 return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
               }
             }

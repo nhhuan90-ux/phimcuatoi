@@ -72,7 +72,9 @@ export default function Phim18Player() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeServer, setActiveServer] = useState(1);
+  const [retryCount, setRetryCount] = useState(0);
   const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [mirrorMatch, setMirrorMatch] = useState<{ source: string; id: string; title: string } | null>(null);
 
   // Global Popup & Unwanted 3rd-Party Ad Window Blocker
   useEffect(() => {
@@ -171,11 +173,11 @@ export default function Phim18Player() {
             if (detail?.videoUrl) {
               data = { videoUrl: detail.videoUrl, type: 'hls' };
             } else {
-              data = { url: `https://subjav.baby/player/${id}/`, type: 'iframe' };
+              data = { url: `https://subjav.video/player/${id}/`, type: 'iframe' };
             }
           } else if (source === 'javhdz') {
             if (detail?.videoUrl) {
-              data = { videoUrl: `/api/proxy/hls?url=${encodeURIComponent(detail.videoUrl)}&referer=${encodeURIComponent('https://javhdz.sh/')}`, type: 'hls' };
+              data = { videoUrl: `/api/proxy/hls?url=${encodeURIComponent(detail.videoUrl)}&referer=${encodeURIComponent('https://javhdz.to/')}`, type: 'hls' };
             }
           }
         }
@@ -197,7 +199,40 @@ export default function Phim18Player() {
     };
     fetchVideoPayload();
     return () => { isMounted = false; };
-  }, [source, id, activeServer, movie]);
+  }, [source, id, activeServer, retryCount, movie?.link]);
+
+  // For iframe-only sources (like JavTiful), look up whether the same JAV code exists on an HLS-downloadable source
+  useEffect(() => {
+    setMirrorMatch(null);
+    if (source !== 'javtiful' || !id) return;
+    const codeMatch = (movie?.title || id).match(/\b([a-z]{2,6}-\d{2,6})\b/i);
+    const javCode = (codeMatch ? codeMatch[1] : id).toLowerCase();
+    if (!javCode || javCode.length < 4) return;
+
+    let cancelled = false;
+    const searchMirrors = async () => {
+      for (const mirrorSource of ['javhdz', 'subjav', 'javsub', 'vlxx']) {
+        try {
+          const res = await fetch(`/data/movies_${mirrorSource}.json`);
+          if (!res.ok) continue;
+          const parsed = await res.json();
+          const list: any[] = Array.isArray(parsed) ? parsed : (parsed[mirrorSource] || []);
+          const found = list.find(
+            (item) =>
+              (item.title && item.title.toLowerCase().includes(javCode)) ||
+              (item.id && String(item.id).toLowerCase().includes(javCode)) ||
+              (item.img && item.img.toLowerCase().includes(javCode))
+          );
+          if (found && !cancelled) {
+            setMirrorMatch({ source: mirrorSource, id: found.id, title: found.title });
+            return;
+          }
+        } catch {}
+      }
+    };
+    searchMirrors();
+    return () => { cancelled = true; };
+  }, [source, id, movie?.title]);
 
   // Define server list based on source
   const servers = useMemo(() => {
@@ -312,8 +347,8 @@ export default function Phim18Player() {
                   </a>
                 )}
                 <button
-                  onClick={() => setActiveServer((prev) => prev)}
-                  className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  onClick={() => setRetryCount((c) => c + 1)}
+                  className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <RefreshCw size={14} /> Thử lại
                 </button>
@@ -402,11 +437,33 @@ export default function Phim18Player() {
         </div>
 
         {source === 'javtiful' && (
-          <div className="mt-4 p-3 bg-red-950/40 border border-red-900/50 rounded-lg flex items-start gap-2.5 text-xs text-red-200">
-            <Info size={16} className="text-red-400 shrink-0 mt-0.5" />
-            <span>
-              <strong>Mẹo nhỏ JavTiful:</strong> Nếu trình phát JavTiful báo lỗi &quot;Yêu cầu không chặn quảng cáo&quot;, vui lòng tạm thời tắt tiện ích chặn quảng cáo (AdBlock) trên trình duyệt của bạn để phát phim mượt mà.
-            </span>
+          <div className="mt-4 space-y-2.5">
+            {mirrorMatch && (
+              <div className="p-3 bg-emerald-950/40 border border-emerald-800/50 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-200">
+                <span>
+                  Tìm thấy bản phim này trên nguồn{' '}
+                  <strong>{SOURCE_NAMES[mirrorMatch.source] || mirrorMatch.source.toUpperCase()}</strong>{' '}
+                  (hỗ trợ xem trực tiếp &amp; tải MP4 về máy).
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(
+                      `/phim-18/xem?source=${encodeURIComponent(mirrorMatch.source)}&id=${encodeURIComponent(mirrorMatch.id)}`
+                    )
+                  }
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg transition-colors cursor-pointer shrink-0"
+                >
+                  Chuyển sang {SOURCE_NAMES[mirrorMatch.source] || mirrorMatch.source} để tải MP4
+                </button>
+              </div>
+            )}
+            <div className="p-3 bg-red-950/40 border border-red-900/50 rounded-lg flex items-start gap-2.5 text-xs text-red-200">
+              <Info size={16} className="text-red-400 shrink-0 mt-0.5" />
+              <span>
+                <strong>Mẹo nhỏ JavTiful:</strong> Nguồn JavTiful phát qua trình phát nhúng (iframe) có cơ chế chống tải trực tiếp từ máy chủ gốc. Để tải MP4 trực tiếp, bạn nên chọn phim từ nguồn <strong>VLXX, JAVSub, SubJAV</strong> hoặc <strong>JAVHDz</strong>.
+              </span>
+            </div>
           </div>
         )}
       </div>

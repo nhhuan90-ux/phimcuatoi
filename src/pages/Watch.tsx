@@ -3,7 +3,8 @@ import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchMovieDetail } from '../services/api';
 import VideoPlayer from '../components/VideoPlayer';
 import { getHistoryItem, saveHistoryItem } from '../utils/history';
-import { Moon, Sun } from 'lucide-react';
+import { Moon, Sun, Download } from 'lucide-react';
+import DownloadModal from '../components/DownloadModal';
 
 export default function Watch() {
   const { slug, episode } = useParams();
@@ -16,6 +17,7 @@ export default function Watch() {
   const [playerKey, setPlayerKey] = useState(0);
   const [initialTime, setInitialTime] = useState(0);
   const [isLightsOff, setIsLightsOff] = useState(false);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
   const lastSavedTime = useRef(0);
   const triedServersRef = useRef<Set<number>>(new Set());
 
@@ -274,16 +276,16 @@ export default function Watch() {
         )}
 
         <div className={`flex flex-wrap justify-between items-center gap-4 mb-6 ${isLightsOff ? 'relative z-[70]' : ''}`}>
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-3">
             <button
               onClick={reloadPlayer}
-              className="px-4 py-2 bg-[#2b2b2b] hover:bg-gray-700 text-white rounded text-sm font-medium transition-colors flex items-center gap-2"
+              className="px-4 py-2 bg-[#2b2b2b] hover:bg-gray-700 text-white rounded text-sm font-medium transition-colors flex items-center gap-2 cursor-pointer"
             >
               <span>🔄</span> Tải lại player
             </button>
             <button
               onClick={toggleLights}
-              className={`px-4 py-2 rounded text-sm font-medium transition-all flex items-center gap-2 ${
+              className={`px-4 py-2 rounded text-sm font-medium transition-all flex items-center gap-2 cursor-pointer ${
                 isLightsOff 
                 ? 'bg-yellow-500 hover:bg-yellow-600 text-black z-[70] relative' 
                 : 'bg-[#2b2b2b] hover:bg-gray-700 text-white'
@@ -291,6 +293,13 @@ export default function Watch() {
             >
               {isLightsOff ? <Sun size={16} /> : <Moon size={16} />}
               {isLightsOff ? 'Bật đèn' : 'Tắt đèn'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDownloadModal(true)}
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-sm font-semibold transition-colors flex items-center gap-2 shadow-lg shadow-emerald-600/20 cursor-pointer"
+            >
+              <Download size={16} /> Tải về máy
             </button>
             {currentEpData.embed && (
               <a
@@ -360,6 +369,14 @@ export default function Watch() {
           </div>
         )}
       </div>
+
+      <DownloadModal
+        isOpen={showDownloadModal}
+        onClose={() => setShowDownloadModal(false)}
+        movie={movie}
+        initialEpisodeSlug={currentEpData.slug}
+        initialServerIdx={currentEpData.currentServerIdx}
+      />
     </div>
   );
 }

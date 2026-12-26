@@ -1,0 +1,802 @@
+// =====================================================
+// Client-side HLS (.m3u8) Video Downloader
+// Supports:
+//  - Master & media playlists (quality selection)
+//  - AES-128 decryption (Web Crypto API)
+//  - Mid-roll ad segment filtering (PhimAPI/KKPhim)
+//  - Disguised PNG/fake header stripping on .ts segments
+//  - Direct-to-disk streaming via File System Access API (Chrome/Edge)
+//  - Automatic Blob download fallback (Safari/Firefox/Mobile/TV)
+//  - Concurrent segment downloads with retry & backpressure
+// =====================================================
+
+export interface FileSystemWritableFileStreamLike {
+  write: (data: BufferSource | Blob | string) => Promise<void>;
+  close: () => Promise<void>;
+  abort: () => Promise<void>;
+}
+
+export interface FileSystemFileHandleLike {
+  name: string;
+  createWritable: () => Promise<FileSystemWritableFileStreamLike>;
+}
+
+export interface ResolvedEpisodeSource {
+  m3u8Url: string | null;
+  embedUrl: string | null;
+  serverName: string;
+  episodeName: string;
+  episodeSlug: string;
+  matchedFromFallbackServer: boolean;
+}
+
+export interface HlsQualityOption {
+  label: string;
+  resolution?: string;
+  bandwidth?: number;
+  url: string;
+}
+
+export interface HlsSegmentKey {
+  method: string;
+  uri?: string;
+  iv?: Uint8Array;
+}
+
+export interface HlsSegment {
+  url: string;
+  duration: number;
+  index: number;
+  isAd: boolean;
+  key?: HlsSegmentKey;
+  mediaSequence: number;
+}
+
+export interface HlsPlaylistInfo {
+  masterUrl: string;
+  qualities: HlsQualityOption[];
+  selectedQualityIndex: number;
+  segments: HlsSegment[];
+  adSegmentCount: number;
+  totalDuration: number;
+  estimatedSizeBytes: number;
+  isEncrypted: boolean;
+}
+
+export type DownloadStatus =
+  | 'idle'
+  | 'parsing'
+  | 'downloading'
+  | 'saving'
+  | 'completed'
+  | 'cancelled'
+  | 'error';
+
+export interface DownloadProgress {
+  status: DownloadStatus;
+  downloadedSegments: number;
+  totalSegments: number;
+  downloadedBytes: number;
+  estimatedTotalBytes: number;
+  percent: number;
+  speedBytesPerSec: number;
+  etaSeconds: number;
+  usedDirectDisk: boolean;
+  errorMessage?: string;
+  filename?: string;
+}
+
+// Known ad-insertion path patterns inside HLS media playlists (bounded by DISCONTINUITY)
+const AD_SEGMENT_PATTERNS = [
+  /\/v\d+\/[0-9a-f]{24,}\/segment_\d+\.ts/i,
+  /\/(?:ads?|quangcao|banner|preroll|midroll)\//i,
+];
+
+export const supportsFileSystemAccess = (): boolean => {
+  return typeof window !== 'undefined' && typeof (window as any).showSaveFilePicker === 'function';
+};
+
+export const formatBytes = (bytes: number): string => {
+  if (!bytes || bytes <= 0 || !Number.isFinite(bytes)) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let idx = 0;
+  let val = bytes;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+};
+
+export const formatDuration = (seconds: number): string => {
+  if (!seconds || seconds <= 0 || !Number.isFinite(seconds)) return '0:00';
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}g ${m.toString().padStart(2, '0')}p`;
+  }
+  if (m > 0) {
+    return `${m}p ${s.toString().padStart(2, '0')}s`;
+  }
+  return `${s}s`;
+};
+
+export const buildSafeFilename = (movieName: string, epName?: string, ext: string = 'ts'): string => {
+  const cleanPart = (str: string) =>
+    str
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const base = cleanPart(movieName || 'phim').slice(0, 80);
+  const epClean = epName ? cleanPart(epName) : '';
+  const epLabel =
+    epClean && epClean.toLowerCase() !== 'full'
+      ? /^tập\s/i.test(epClean)
+        ? ` - ${epClean}`
+        : ` - Tap ${epClean}`
+      : epClean
+      ? ` - ${epClean}`
+      : '';
+
+  return `${base}${epLabel}.${ext}`;
+};
+
+export const resolveAbsoluteUrl = (rawUrl: string, baseHref?: string): string => {
+  const trimmed = rawUrl.trim();
+  const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  if (/^https?:\/\//i.test(normalized)) {
+    return normalized.replace(/^http:\/\//i, 'https://');
+  }
+  const fallbackBase =
+    baseHref || (typeof window !== 'undefined' ? window.location.href : 'https://localhost/');
+  return new URL(normalized, fallbackBase).href;
+};
+
+/**
+ * Resolves a sub-resource URI (like an AES-128 key URI) inside a media playlist.
+ * If the playlist itself is served via `/api/proxy/hls?url=...&referer=...`,
+ * resolves against the upstream URL and re-wraps through the HLS proxy.
+ */
+const resolvePlaylistResourceUrl = (uri: string, playlistUrl: string): string => {
+  try {
+    const parsedPl = new URL(playlistUrl);
+    if (parsedPl.pathname.startsWith('/api/proxy/hls')) {
+      const upstream = parsedPl.searchParams.get('url');
+      const referer = parsedPl.searchParams.get('referer');
+      if (upstream) {
+        const resolvedUpstream = new URL(uri, upstream).href;
+        const proxy = new URL('/api/proxy/hls', parsedPl.origin);
+        proxy.searchParams.set('url', resolvedUpstream);
+        if (referer) proxy.searchParams.set('referer', referer);
+        return proxy.href;
+      }
+    }
+  } catch {
+    // Fall through to standard resolution
+  }
+  return resolveAbsoluteUrl(uri, playlistUrl);
+};
+
+export const extractM3u8FromEpisode = (ep: any): string | null => {
+  if (!ep) return null;
+  const direct = ep.m3u8 || ep.link_m3u8;
+  if (typeof direct === 'string' && direct.trim()) {
+    const trimmed = direct.trim();
+    if (trimmed.startsWith('/')) return trimmed;
+    if (trimmed.startsWith('//')) return `https:${trimmed}`;
+    return trimmed.replace(/^http:\/\//i, 'https://');
+  }
+  const embed = ep.embed || ep.link_embed;
+  if (typeof embed === 'string' && embed.trim()) {
+    try {
+      const parsed = new URL(embed.trim());
+      const nestedUrl = parsed.searchParams.get('url');
+      if (nestedUrl && /\.m3u8(\?|$)/i.test(nestedUrl)) {
+        return nestedUrl.trim().replace(/^http:\/\//i, 'https://');
+      }
+    } catch {
+      // Ignore malformed embed URLs
+    }
+  }
+  return null;
+};
+
+const normalizeEpisodeKey = (slugOrName: string | undefined): string => {
+  if (!slugOrName) return '';
+  const lower = slugOrName.toLowerCase().trim();
+  if (lower === 'full' || lower === 'tap-full' || lower === 'full-hd') return 'full';
+  const numMatch = lower.match(/(\d+)/);
+  if (numMatch) {
+    return String(parseInt(numMatch[1], 10));
+  }
+  return lower.replace(/[^a-z0-9]/g, '');
+};
+
+/**
+ * Finds the best downloadable M3U8 source for a given movie episode.
+ * If the preferred server does not have an M3U8 link (e.g. NguonC / VSMov embed-only),
+ * automatically searches all other servers in `movie.episodes` for the matching episode.
+ */
+export const resolveEpisodeSource = (
+  movie: any,
+  targetEpisodeSlug?: string,
+  preferredServerIdx: number = 0
+): ResolvedEpisodeSource => {
+  const servers: any[] = Array.isArray(movie?.episodes) ? movie.episodes : [];
+  if (servers.length === 0) {
+    return {
+      m3u8Url: null,
+      embedUrl: null,
+      serverName: '',
+      episodeName: targetEpisodeSlug || '',
+      episodeSlug: targetEpisodeSlug || '',
+      matchedFromFallbackServer: false,
+    };
+  }
+
+  const safeServerIdx =
+    preferredServerIdx >= 0 && preferredServerIdx < servers.length ? preferredServerIdx : 0;
+  const preferredServer = servers[safeServerIdx];
+  const preferredItems: any[] = Array.isArray(preferredServer?.items) ? preferredServer.items : [];
+
+  const targetEp =
+    (targetEpisodeSlug
+      ? preferredItems.find((item) => item.slug === targetEpisodeSlug)
+      : preferredItems[0]) || preferredItems[0];
+
+  const preferredM3u8 = extractM3u8FromEpisode(targetEp);
+  if (preferredM3u8) {
+    return {
+      m3u8Url: preferredM3u8,
+      embedUrl: targetEp?.embed || targetEp?.link_embed || null,
+      serverName: preferredServer?.server_name || `Server ${safeServerIdx + 1}`,
+      episodeName: targetEp?.name || targetEpisodeSlug || 'Full',
+      episodeSlug: targetEp?.slug || targetEpisodeSlug || 'full',
+      matchedFromFallbackServer: false,
+    };
+  }
+
+  // Fallback: scan all other servers for a matching episode with a direct M3U8 stream
+  const targetKey = normalizeEpisodeKey(targetEp?.slug || targetEpisodeSlug || targetEp?.name);
+  const isSingleEpMovie = preferredItems.length === 1;
+
+  for (let i = 0; i < servers.length; i++) {
+    if (i === safeServerIdx) continue;
+    const srv = servers[i];
+    const items: any[] = Array.isArray(srv?.items) ? srv.items : [];
+    if (items.length === 0) continue;
+
+    let match = items.find((item) => targetEp?.slug && item.slug === targetEp.slug);
+    if (!match && targetKey) {
+      match = items.find(
+        (item) =>
+          normalizeEpisodeKey(item.slug) === targetKey ||
+          normalizeEpisodeKey(item.name) === targetKey
+      );
+    }
+    if (!match && isSingleEpMovie && items.length === 1) {
+      match = items[0];
+    }
+
+    const candidateM3u8 = extractM3u8FromEpisode(match);
+    if (candidateM3u8) {
+      return {
+        m3u8Url: candidateM3u8,
+        embedUrl: match?.embed || match?.link_embed || targetEp?.embed || null,
+        serverName: srv?.server_name || `Server ${i + 1}`,
+        episodeName: targetEp?.name || match?.name || 'Full',
+        episodeSlug: targetEp?.slug || match?.slug || 'full',
+        matchedFromFallbackServer: true,
+      };
+    }
+  }
+
+  return {
+    m3u8Url: null,
+    embedUrl: targetEp?.embed || targetEp?.link_embed || null,
+    serverName: preferredServer?.server_name || '',
+    episodeName: targetEp?.name || targetEpisodeSlug || 'Full',
+    episodeSlug: targetEp?.slug || targetEpisodeSlug || 'full',
+    matchedFromFallbackServer: false,
+  };
+};
+
+const parseAttributes = (attrStr: string): Record<string, string> => {
+  const attrs: Record<string, string> = {};
+  const regex = /([A-Z0-9-]+)=("([^"]*)"|([^,]*))/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(attrStr)) !== null) {
+    attrs[match[1]] = match[3] !== undefined ? match[3] : match[4];
+  }
+  return attrs;
+};
+
+const hexToBytes = (hex: string): Uint8Array => {
+  const clean = hex.replace(/^0x/i, '').padStart(32, '0');
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) {
+    bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return bytes;
+};
+
+const formatQualityLabel = (resolution?: string, bandwidth?: number): string => {
+  if (resolution) {
+    const parts = resolution.toLowerCase().split('x');
+    const h = parseInt(parts[1] || '0', 10);
+    if (h >= 2160) return `4K (${h}p)`;
+    if (h >= 1000) return `Full HD (${h}p)`;
+    if (h >= 700) return `HD (${h}p)`;
+    if (h >= 460) return `SD (${h}p)`;
+    if (h > 0) return `${h}p`;
+  }
+  if (bandwidth && bandwidth > 0) {
+    return `${(bandwidth / 1_000_000).toFixed(1)} Mbps`;
+  }
+  return 'Chất lượng gốc';
+};
+
+const parseMediaPlaylistText = (
+  text: string,
+  playlistUrl: string,
+  bandwidth?: number
+): {
+  segments: HlsSegment[];
+  adSegmentCount: number;
+  totalDuration: number;
+  estimatedSizeBytes: number;
+  isEncrypted: boolean;
+} => {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let mediaSequence = 0;
+  let currentKey: HlsSegmentKey | undefined;
+  let pendingDuration = 0;
+  let inDiscontinuityBlock = false;
+  let isEncrypted = false;
+
+  const segments: HlsSegment[] = [];
+  let seqOffset = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+      mediaSequence = parseInt(line.split(':')[1] || '0', 10) || 0;
+    } else if (line.startsWith('#EXT-X-DISCONTINUITY')) {
+      inDiscontinuityBlock = true;
+    } else if (line.startsWith('#EXT-X-KEY:')) {
+      const attrs = parseAttributes(line.slice('#EXT-X-KEY:'.length));
+      const method = (attrs['METHOD'] || 'NONE').toUpperCase();
+      if (method === 'NONE') {
+        currentKey = undefined;
+      } else {
+        isEncrypted = true;
+        currentKey = {
+          method,
+          uri: attrs['URI'] ? resolvePlaylistResourceUrl(attrs['URI'], playlistUrl) : undefined,
+          iv: attrs['IV'] ? hexToBytes(attrs['IV']) : undefined,
+        };
+      }
+    } else if (line.startsWith('#EXTINF:')) {
+      const val = line.slice('#EXTINF:'.length).split(',')[0];
+      pendingDuration = parseFloat(val) || 0;
+    } else if (!line.startsWith('#')) {
+      const segUrl = resolveAbsoluteUrl(line, playlistUrl);
+      const matchesAdPattern = AD_SEGMENT_PATTERNS.some((re) => re.test(line) || re.test(segUrl));
+      const isAd = inDiscontinuityBlock && matchesAdPattern;
+
+      segments.push({
+        url: segUrl,
+        duration: pendingDuration,
+        index: segments.length,
+        isAd,
+        key: currentKey ? { ...currentKey } : undefined,
+        mediaSequence: mediaSequence + seqOffset,
+      });
+
+      seqOffset++;
+      pendingDuration = 0;
+      // Keep inDiscontinuityBlock true while consecutive ad segments match; reset once normal segment resumes
+      if (!matchesAdPattern) {
+        inDiscontinuityBlock = false;
+      }
+    }
+  }
+
+  const adSegmentCount = segments.filter((s) => s.isAd).length;
+  const nonAdSegments = segments.filter((s) => !s.isAd);
+  const totalDuration = nonAdSegments.reduce((sum, s) => sum + s.duration, 0);
+  // Estimate size from declared bandwidth, or default ~2.8 Mbps if unknown
+  const bitsPerSec = bandwidth && bandwidth > 100_000 ? bandwidth : 2_800_000;
+  const estimatedSizeBytes = Math.round((bitsPerSec / 8) * totalDuration);
+
+  return {
+    segments,
+    adSegmentCount,
+    totalDuration,
+    estimatedSizeBytes,
+    isEncrypted,
+  };
+};
+
+export const loadHlsPlaylist = async (
+  m3u8Url: string,
+  qualityIndex: number = 0,
+  signal?: AbortSignal
+): Promise<HlsPlaylistInfo> => {
+  const safeUrl = resolveAbsoluteUrl(m3u8Url);
+  const res = await fetch(safeUrl, { signal });
+  if (!res.ok) {
+    throw new Error(`Không thể tải danh sách phát M3U8 (HTTP ${res.status})`);
+  }
+  const finalMasterUrl = res.url || safeUrl;
+  const text = await res.text();
+  if (!text.includes('#EXTM3U')) {
+    throw new Error('Nguồn video không phải định dạng HLS (.m3u8) hợp lệ.');
+  }
+
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // Check if this is a Master Playlist
+  const qualities: HlsQualityOption[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith('#EXT-X-STREAM-INF:')) {
+      const attrs = parseAttributes(lines[i].slice('#EXT-X-STREAM-INF:'.length));
+      const nextLine = lines[i + 1];
+      if (nextLine && !nextLine.startsWith('#')) {
+        const bandwidth = attrs['BANDWIDTH'] ? parseInt(attrs['BANDWIDTH'], 10) : undefined;
+        const resolution = attrs['RESOLUTION'];
+        qualities.push({
+          label: formatQualityLabel(resolution, bandwidth),
+          resolution,
+          bandwidth,
+          url: resolveAbsoluteUrl(nextLine, finalMasterUrl),
+        });
+      }
+    }
+  }
+
+  if (qualities.length > 0) {
+    // Sort highest quality first
+    qualities.sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0));
+    const idx = Math.min(Math.max(0, qualityIndex), qualities.length - 1);
+    const chosen = qualities[idx];
+    const subRes = await fetch(chosen.url, { signal });
+    if (!subRes.ok) {
+      throw new Error(`Không thể tải luồng video chất lượng ${chosen.label} (HTTP ${subRes.status})`);
+    }
+    const finalSubUrl = subRes.url || chosen.url;
+    const subText = await subRes.text();
+    const parsed = parseMediaPlaylistText(subText, finalSubUrl, chosen.bandwidth);
+
+    return {
+      masterUrl: finalMasterUrl,
+      qualities,
+      selectedQualityIndex: idx,
+      ...parsed,
+    };
+  }
+
+  // Already a media playlist
+  const parsed = parseMediaPlaylistText(text, finalMasterUrl);
+  return {
+    masterUrl: finalMasterUrl,
+    qualities: [{ label: 'Chất lượng gốc', url: finalMasterUrl }],
+    selectedQualityIndex: 0,
+    ...parsed,
+  };
+};
+
+/**
+ * Prompts the user for a destination file on disk using File System Access API.
+ * Must be called directly inside a user click gesture!
+ */
+export const requestSaveFileHandle = async (
+  suggestedName: string
+): Promise<FileSystemFileHandleLike | null> => {
+  if (!supportsFileSystemAccess()) return null;
+  const picker = (window as any).showSaveFilePicker;
+  const handle = await picker({
+    suggestedName,
+    types: [
+      {
+        description: 'Video MPEG-TS (.ts)',
+        accept: { 'video/mp2t': ['.ts'] },
+      },
+    ],
+  });
+  return handle as FileSystemFileHandleLike;
+};
+
+/**
+ * Strips any fake/disguised header (e.g., PNG header) prepended before the first
+ * MPEG-TS sync byte (0x47 repeating every 188 bytes).
+ */
+const sanitizeTsSegment = (data: Uint8Array): Uint8Array => {
+  if (data.length < 188) return data;
+  if (data[0] === 0x47 && (data.length < 376 || data[188] === 0x47)) {
+    return data;
+  }
+  const scanLimit = Math.min(data.length - 376, 4096);
+  for (let i = 0; i < scanLimit; i++) {
+    if (data[i] === 0x47 && data[i + 188] === 0x47 && data[i + 376] === 0x47) {
+      return data.subarray(i);
+    }
+  }
+  return data;
+};
+
+const createSequenceIv = (seq: number): Uint8Array => {
+  const iv = new Uint8Array(16);
+  const view = new DataView(iv.buffer);
+  view.setUint32(12, seq >>> 0, false);
+  return iv;
+};
+
+const fetchSegmentWithRetry = async (
+  url: string,
+  signal: AbortSignal,
+  maxRetries: number = 3
+): Promise<Uint8Array> => {
+  let lastError: any;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    try {
+      const res = await fetch(url, { signal });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const buffer = await res.arrayBuffer();
+      return new Uint8Array(buffer);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) {
+        throw err;
+      }
+      lastError = err;
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
+      }
+    }
+  }
+  throw lastError || new Error('Tải phân đoạn video thất bại');
+};
+
+export interface StartDownloadOptions {
+  playlist: HlsPlaylistInfo;
+  filename: string;
+  skipAds?: boolean;
+  concurrency?: number;
+  fileHandle?: FileSystemFileHandleLike | null;
+  signal: AbortSignal;
+  onProgress: (progress: DownloadProgress) => void;
+}
+
+export const downloadHlsVideo = async ({
+  playlist,
+  filename,
+  skipAds = true,
+  concurrency = 6,
+  fileHandle = null,
+  signal,
+  onProgress,
+}: StartDownloadOptions): Promise<void> => {
+  const segments = skipAds
+    ? playlist.segments.filter((s) => !s.isAd)
+    : playlist.segments;
+
+  if (segments.length === 0) {
+    throw new Error('Không tìm thấy phân đoạn video nào để tải xuống.');
+  }
+
+  const totalSegments = segments.length;
+  const usedDirectDisk = Boolean(fileHandle);
+  let writable: FileSystemWritableFileStreamLike | null = null;
+  const memoryChunks: Uint8Array[] = [];
+
+  if (fileHandle) {
+    writable = await fileHandle.createWritable();
+  }
+
+  const keyCache = new Map<string, CryptoKey>();
+  const getCryptoKey = async (uri: string): Promise<CryptoKey> => {
+    const cached = keyCache.get(uri);
+    if (cached) return cached;
+    const keyRes = await fetch(uri, { signal });
+    if (!keyRes.ok) {
+      throw new Error(`Không thể tải khóa giải mã video (HTTP ${keyRes.status})`);
+    }
+    const rawKey = await keyRes.arrayBuffer();
+    const cryptoKey = await crypto.subtle.importKey(
+      'raw',
+      rawKey,
+      { name: 'AES-CBC' },
+      false,
+      ['decrypt']
+    );
+    keyCache.set(uri, cryptoKey);
+    return cryptoKey;
+  };
+
+  let nextToFetch = 0;
+  let nextToWrite = 0;
+  let downloadedSegments = 0;
+  let downloadedBytes = 0;
+  const readyMap = new Map<number, Uint8Array>();
+  const startTime = Date.now();
+  let lastProgressEmit = 0;
+  let fatalError: any = null;
+
+  const maxBufferAhead = Math.max(concurrency * 3, 18);
+
+  const emitProgress = (status: DownloadStatus, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastProgressEmit < 150) return;
+    lastProgressEmit = now;
+
+    const elapsedSec = Math.max((now - startTime) / 1000, 0.1);
+    const speedBytesPerSec = downloadedBytes / elapsedSec;
+    const estimatedTotalBytes =
+      downloadedSegments >= 5
+        ? Math.round((downloadedBytes / downloadedSegments) * totalSegments)
+        : playlist.estimatedSizeBytes;
+    const remainingBytes = Math.max(0, estimatedTotalBytes - downloadedBytes);
+    const etaSeconds = speedBytesPerSec > 0 ? remainingBytes / speedBytesPerSec : 0;
+    const percent = Math.min(99, Math.round((downloadedSegments / totalSegments) * 100));
+
+    onProgress({
+      status,
+      downloadedSegments,
+      totalSegments,
+      downloadedBytes,
+      estimatedTotalBytes,
+      percent: status === 'completed' ? 100 : percent,
+      speedBytesPerSec,
+      etaSeconds,
+      usedDirectDisk,
+      filename,
+    });
+  };
+
+  let flushPromise: Promise<void> = Promise.resolve();
+  const scheduleFlush = () => {
+    flushPromise = flushPromise.then(async () => {
+      while (readyMap.has(nextToWrite)) {
+        const chunk = readyMap.get(nextToWrite)!;
+        readyMap.delete(nextToWrite);
+        if (writable) {
+          await writable.write(chunk as BufferSource);
+        } else {
+          memoryChunks.push(chunk);
+        }
+        nextToWrite++;
+      }
+    });
+    return flushPromise;
+  };
+
+  emitProgress('downloading', true);
+
+  const worker = async () => {
+    while (!fatalError && !signal.aborted) {
+      // Backpressure for direct-disk mode so RAM stays low
+      if (usedDirectDisk && nextToFetch - nextToWrite >= maxBufferAhead) {
+        await new Promise((r) => setTimeout(r, 40));
+        continue;
+      }
+
+      const idx = nextToFetch;
+      if (idx >= totalSegments) break;
+      nextToFetch++;
+
+      const seg = segments[idx];
+      try {
+        let data = await fetchSegmentWithRetry(seg.url, signal, 3);
+
+        if (seg.key && seg.key.method === 'AES-128' && seg.key.uri) {
+          const cryptoKey = await getCryptoKey(seg.key.uri);
+          const iv = seg.key.iv || createSequenceIv(seg.mediaSequence);
+          const decrypted = await crypto.subtle.decrypt(
+            { name: 'AES-CBC', iv: iv as BufferSource },
+            cryptoKey,
+            data as BufferSource
+          );
+          data = new Uint8Array(decrypted);
+        }
+
+        const cleanData = sanitizeTsSegment(data);
+        readyMap.set(idx, cleanData);
+        downloadedSegments++;
+        downloadedBytes += cleanData.byteLength;
+
+        if (idx === nextToWrite) {
+          await scheduleFlush();
+        }
+        emitProgress('downloading');
+      } catch (err: any) {
+        if (!fatalError) fatalError = err;
+        break;
+      }
+    }
+  };
+
+  try {
+    const workers = Array.from({ length: Math.min(concurrency, totalSegments) }, () => worker());
+    await Promise.all(workers);
+    await scheduleFlush();
+
+    if (signal.aborted || fatalError?.name === 'AbortError') {
+      if (writable) {
+        try {
+          await writable.abort();
+        } catch {
+          // ignore
+        }
+      }
+      onProgress({
+        status: 'cancelled',
+        downloadedSegments,
+        totalSegments,
+        downloadedBytes,
+        estimatedTotalBytes: playlist.estimatedSizeBytes,
+        percent: Math.round((downloadedSegments / totalSegments) * 100),
+        speedBytesPerSec: 0,
+        etaSeconds: 0,
+        usedDirectDisk,
+        filename,
+      });
+      return;
+    }
+
+    if (fatalError) {
+      throw fatalError;
+    }
+
+    emitProgress('saving', true);
+
+    if (writable) {
+      await writable.close();
+    } else {
+      const blob = new Blob(memoryChunks as BlobPart[], { type: 'video/mp2t' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    }
+
+    emitProgress('completed', true);
+  } catch (err: any) {
+    if (writable) {
+      try {
+        await writable.abort();
+      } catch {
+        // ignore
+      }
+    }
+    throw err;
+  }
+};
+
+/**
+ * Generates an FFmpeg command for users who prefer converting the M3U8 directly to MP4 locally.
+ */
+export const buildFfmpegCommand = (m3u8Url: string, movieName: string, epName?: string): string => {
+  const mp4Name = buildSafeFilename(movieName, epName, 'mp4');
+  const fullUrl = resolveAbsoluteUrl(m3u8Url);
+  return `ffmpeg -i "${fullUrl}" -c copy "${mp4Name}"`;
+};

@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { fetchMovieDetail, searchMovies, getBaseName, normalizeName } from '../../services/api';
-import { Play, Calendar, Clock, Globe, Film, RotateCcw } from 'lucide-react';
+import { Play, Calendar, Clock, Globe, Film, RotateCcw, Download } from 'lucide-react';
 import { getHistoryItem } from '../../utils/history';
 import TVFocusable from '../../components/tv/TVFocusable';
 import TVMovieCard from '../../components/tv/TVMovieCard';
+import DownloadModal from '../../components/DownloadModal';
 
 export default function TVMovieDetail() {
   const { slug } = useParams();
@@ -13,6 +14,7 @@ export default function TVMovieDetail() {
   const [loading, setLoading] = useState(true);
   const [historyEp, setHistoryEp] = useState<any>(null);
   const [relatedSeasons, setRelatedSeasons] = useState<any[]>([]);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
 
   useEffect(() => {
     const loadData = async () => {
@@ -81,7 +83,7 @@ export default function TVMovieDetail() {
             {movie.language && <span style={{background:'#2b2b2b',color:'#ccc',padding:'6px 16px',borderRadius:6,fontSize:14,fontWeight:600}}>{movie.language}</span>}
           </div>
 
-          <div style={{display:'flex',gap:16,marginBottom:32}}>
+          <div style={{display:'flex',gap:16,marginBottom:32,flexWrap:'wrap'}}>
             {historyEp ? (
               <TVFocusable link={`/tv/xem-phim/${movie.slug}/${historyEp.epSlug}?id=0`} className="tv-btn tv-btn-primary" focusClassName="tv-btn-focus" autoFocus>
                 <RotateCcw size={20} /> TIẾP TỤC: TẬP {historyEp.epName}
@@ -94,6 +96,16 @@ export default function TVMovieDetail() {
               <div style={{background:'rgba(217,119,6,0.2)',border:'1px solid rgba(217,119,6,0.5)',color:'#f59e0b',padding:'12px 20px',borderRadius:8,fontSize:16,fontWeight:600}}>
                 ⚠️ Phim chưa có nguồn phát (Trạng thái: {movie.status === 'trailer' ? 'Chỉ có Trailer' : 'Đang cập nhật'})
               </div>
+            )}
+            {firstEp && (
+              <TVFocusable
+                onPress={() => setShowDownloadModal(true)}
+                className="tv-btn tv-btn-secondary"
+                focusClassName="tv-btn-focus"
+                style={{ background: '#059669', color: '#fff' }}
+              >
+                <Download size={20} /> TẢI PHIM
+              </TVFocusable>
             )}
           </div>
 
@@ -182,6 +194,14 @@ export default function TVMovieDetail() {
           )}
         </div>
       </div>
+
+      <DownloadModal
+        isOpen={showDownloadModal}
+        onClose={() => setShowDownloadModal(false)}
+        movie={movie}
+        initialEpisodeSlug={historyEp?.epSlug || firstEp?.slug}
+        initialServerIdx={0}
+      />
     </div>
   );
 }

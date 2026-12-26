@@ -4,7 +4,8 @@ import { fetchMovieDetail } from '../../services/api';
 import VideoPlayer from '../../components/VideoPlayer';
 import { getHistoryItem, saveHistoryItem } from '../../utils/history';
 import TVFocusable from '../../components/tv/TVFocusable';
-import { ArrowLeft, RefreshCw, Server } from 'lucide-react';
+import DownloadModal from '../../components/DownloadModal';
+import { ArrowLeft, RefreshCw, Server, Download } from 'lucide-react';
 
 export default function TVWatch() {
   const { slug, episode } = useParams();
@@ -17,6 +18,7 @@ export default function TVWatch() {
   const [playerKey, setPlayerKey] = useState(0);
   const [initialTime, setInitialTime] = useState(0);
   const [showOverlay, setShowOverlay] = useState(true);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
   const overlayTimer = useRef<any>(null);
   const lastSavedTime = useRef(0);
   const triedServersRef = useRef<Set<number>>(new Set());
@@ -53,7 +55,11 @@ export default function TVWatch() {
       resetOverlayTimer();
       if (e.key === 'Backspace' || e.key === 'GoBack' || e.keyCode === 4) {
         e.preventDefault();
-        navigate(`/tv/phim/${slug}`);
+        if (showDownloadModal) {
+          setShowDownloadModal(false);
+        } else {
+          navigate(`/tv/phim/${slug}`);
+        }
       }
     };
     window.addEventListener('keydown', handleKey);
@@ -62,7 +68,7 @@ export default function TVWatch() {
       window.removeEventListener('keydown', handleKey);
       if (overlayTimer.current) clearTimeout(overlayTimer.current);
     };
-  }, [resetOverlayTimer, navigate, slug]);
+  }, [resetOverlayTimer, navigate, slug, showDownloadModal]);
 
   useEffect(() => {
     const loadData = async () => {
@@ -152,6 +158,9 @@ export default function TVWatch() {
           <TVFocusable onPress={()=>setPlayerKey(p=>p+1)} className="tv-btn tv-btn-secondary" focusClassName="tv-btn-focus" style={{fontSize:14,padding:'10px 20px'}}>
             <RefreshCw size={16} /> Tải lại
           </TVFocusable>
+          <TVFocusable onPress={()=>setShowDownloadModal(true)} className="tv-btn tv-btn-secondary" focusClassName="tv-btn-focus" style={{fontSize:14,padding:'10px 20px',background:'#059669',color:'#fff'}}>
+            <Download size={16} /> Tải về máy
+          </TVFocusable>
 
           {/* Server buttons */}
           {movie.episodes?.map((srv: any, idx: number) => {
@@ -186,6 +195,14 @@ export default function TVWatch() {
           </div>
         )}
       </div>
+
+      <DownloadModal
+        isOpen={showDownloadModal}
+        onClose={() => setShowDownloadModal(false)}
+        movie={movie}
+        initialEpisodeSlug={currentEpData.slug}
+        initialServerIdx={currentEpData.currentServerIdx}
+      />
     </div>
   );
 }

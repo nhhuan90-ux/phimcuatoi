@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, AlertCircle, RefreshCw, Info, ExternalLink, Play } from 'lucide-react';
+import { ArrowLeft, AlertCircle, RefreshCw, Info, ExternalLink, Play, Download } from 'lucide-react';
 import VideoPlayer from '../components/VideoPlayer';
+import DownloadModal from '../components/DownloadModal';
 
 const PHIM18_API = import.meta.env.VITE_PHIM18_API || '';
 const SOURCE_NAMES: Record<string, string> = {
@@ -16,6 +17,10 @@ interface MovieData {
   source: string;
   tag?: string;
   views?: string;
+  img?: string;
+  link?: string;
+  videoUrl?: string;
+  embedUrl?: string;
   embedUrls?: { url: string; label?: string }[];
 }
 
@@ -67,6 +72,7 @@ export default function Phim18Player() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeServer, setActiveServer] = useState(1);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
 
   // Global Popup & Unwanted 3rd-Party Ad Window Blocker
   useEffect(() => {
@@ -193,20 +199,8 @@ export default function Phim18Player() {
     return () => { isMounted = false; };
   }, [source, id, activeServer, movie]);
 
-  if (!source || !id) {
-    return (
-      <div className="container mx-auto px-4 lg:px-8 py-16 text-center text-white">
-        <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-3" />
-        <p className="text-lg font-medium mb-4">Thiếu thông tin phim</p>
-        <button onClick={() => navigate('/phim-18')} className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-semibold">
-          Quay lại danh sách
-        </button>
-      </div>
-    );
-  }
-
   // Define server list based on source
-  const getServers = () => {
+  const servers = useMemo(() => {
     switch (source) {
       case 'vlxx':
         return [
@@ -226,12 +220,46 @@ export default function Phim18Player() {
       default:
         return [{ id: 1, label: 'Server Chính' }];
     }
-  };
-
-  const servers = getServers();
+  }, [source]);
 
   const m3u8Url = videoData?.type === 'hls' && videoData.videoUrl ? videoData.videoUrl : undefined;
   const embedUrl = videoData?.url || undefined;
+
+  const downloadableMovie = useMemo(() => {
+    const title = movie?.title || `Phim 18+ (${id})`;
+    const cover = movie?.img || '';
+    const srvLabel = servers.find((s) => s.id === activeServer)?.label || `Server ${activeServer}`;
+    return {
+      name: title,
+      thumb_url: cover,
+      poster_url: cover,
+      episodes: [
+        {
+          server_name: `${SOURCE_NAMES[source] || source.toUpperCase()} - ${srvLabel}`,
+          items: [
+            {
+              name: 'Full',
+              slug: 'full',
+              m3u8: m3u8Url || '',
+              embed: embedUrl || movie?.link || '',
+            },
+          ],
+        },
+      ],
+    };
+  }, [movie, id, source, activeServer, servers, m3u8Url, embedUrl]);
+
+  if (!source || !id) {
+    return (
+      <div className="container mx-auto px-4 lg:px-8 py-16 text-center text-white">
+        <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-3" />
+        <p className="text-lg font-medium mb-4">Thiếu thông tin phim</p>
+        <button onClick={() => navigate('/phim-18')} className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-semibold">
+          Quay lại danh sách
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="container mx-auto px-4 lg:px-8 py-4 sm:py-6 max-w-5xl">
@@ -339,25 +367,38 @@ export default function Phim18Player() {
             </div>
           </div>
 
-          {/* Server selector */}
-          {servers.length > 1 && (
-            <div className="flex items-center gap-2 bg-[#2b2b2b] p-1 rounded-lg">
-              <span className="text-xs text-gray-400 font-medium px-2">Server:</span>
-              {servers.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => setActiveServer(s.id)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                    activeServer === s.id
-                      ? 'bg-red-600 text-white shadow-md'
-                      : 'text-gray-400 hover:text-white hover:bg-gray-800'
-                  }`}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-          )}
+          {/* Download button & Server selector */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!loading && (m3u8Url || embedUrl || movie?.link) && (
+              <button
+                type="button"
+                onClick={() => setShowDownloadModal(true)}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 cursor-pointer"
+              >
+                <Download size={16} />
+                <span>Tải về máy</span>
+              </button>
+            )}
+
+            {servers.length > 1 && (
+              <div className="flex items-center gap-2 bg-[#2b2b2b] p-1 rounded-lg">
+                <span className="text-xs text-gray-400 font-medium px-2">Server:</span>
+                {servers.map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => setActiveServer(s.id)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                      activeServer === s.id
+                        ? 'bg-red-600 text-white shadow-md'
+                        : 'text-gray-400 hover:text-white hover:bg-gray-800'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {source === 'javtiful' && (
@@ -369,6 +410,14 @@ export default function Phim18Player() {
           </div>
         )}
       </div>
+
+      <DownloadModal
+        isOpen={showDownloadModal}
+        onClose={() => setShowDownloadModal(false)}
+        movie={downloadableMovie}
+        initialEpisodeSlug="full"
+        initialServerIdx={0}
+      />
     </div>
   );
 }

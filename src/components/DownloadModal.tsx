@@ -28,6 +28,7 @@ import {
   resolveAbsoluteUrl,
   HlsPlaylistInfo,
   DownloadProgress,
+  DownloadFormat,
   ResolvedEpisodeSource,
 } from '../utils/downloader';
 
@@ -85,6 +86,7 @@ export default function DownloadModal({
   const [selectedEpSlug, setSelectedEpSlug] = useState<string>(initialEpisodeSlug || '');
   const [epSearch, setEpSearch] = useState('');
   const [qualityIdx, setQualityIdx] = useState<number>(0);
+  const [format, setFormat] = useState<DownloadFormat>('mp4');
   const [skipAds, setSkipAds] = useState<boolean>(true);
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
 
@@ -207,13 +209,13 @@ export default function DownloadModal({
   const handleStartDownload = async () => {
     if (!playlistInfo || !resolvedSource || isBusy) return;
 
-    const filename = buildSafeFilename(movie.name, resolvedSource.episodeName, 'ts');
+    const filename = buildSafeFilename(movie.name, resolvedSource.episodeName, format);
 
     // Request File System Access handle immediately inside user click gesture
     let fileHandle = null;
     if (supportsFileSystemAccess()) {
       try {
-        fileHandle = await requestSaveFileHandle(filename);
+        fileHandle = await requestSaveFileHandle(filename, format);
       } catch (err: any) {
         if (err?.name === 'AbortError') {
           // User closed the Save As dialog
@@ -233,6 +235,7 @@ export default function DownloadModal({
       await downloadHlsVideo({
         playlist: playlistInfo,
         filename: fileHandle?.name || filename,
+        format,
         skipAds,
         concurrency: isProxied ? 4 : 6,
         fileHandle,
@@ -513,29 +516,63 @@ export default function DownloadModal({
                   </div>
                 )}
 
-                {/* Quality selector */}
-                {playlistInfo.qualities.length > 1 && (
+                {/* Format selector & Quality selector */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <label className="block text-xs text-gray-400 mb-1.5">Chất lượng video</label>
-                    <div className="flex flex-wrap gap-2">
-                      {playlistInfo.qualities.map((q, idx) => (
-                        <button
-                          key={idx}
-                          data-focusable="true"
-                          disabled={isBusy}
-                          onClick={() => setQualityIdx(idx)}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 focus:ring-2 focus:ring-red-500 outline-none ${
-                            idx === qualityIdx
-                              ? 'bg-red-600 text-white'
-                              : 'bg-[#2a2a2a] text-gray-300 hover:bg-gray-700'
-                          }`}
-                        >
-                          {q.label}
-                        </button>
-                      ))}
+                    <label className="block text-xs text-gray-400 mb-1.5">Định dạng file</label>
+                    <div className="inline-flex rounded-lg bg-[#121212] p-0.5 border border-gray-800">
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        disabled={isBusy}
+                        onClick={() => setFormat('mp4')}
+                        className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 focus:ring-2 focus:ring-red-500 outline-none cursor-pointer ${
+                          format === 'mp4'
+                            ? 'bg-red-600 text-white'
+                            : 'text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        MP4 (Thông dụng)
+                      </button>
+                      <button
+                        type="button"
+                        data-focusable="true"
+                        disabled={isBusy}
+                        onClick={() => setFormat('ts')}
+                        className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 focus:ring-2 focus:ring-red-500 outline-none cursor-pointer ${
+                          format === 'ts'
+                            ? 'bg-red-600 text-white'
+                            : 'text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        TS (Gốc)
+                      </button>
                     </div>
                   </div>
-                )}
+
+                  {playlistInfo.qualities.length > 1 && (
+                    <div>
+                      <label className="block text-xs text-gray-400 mb-1.5">Chất lượng video</label>
+                      <div className="flex flex-wrap gap-2">
+                        {playlistInfo.qualities.map((q, idx) => (
+                          <button
+                            key={idx}
+                            data-focusable="true"
+                            disabled={isBusy}
+                            onClick={() => setQualityIdx(idx)}
+                            className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 focus:ring-2 focus:ring-red-500 outline-none ${
+                              idx === qualityIdx
+                                ? 'bg-red-600 text-white'
+                                : 'bg-[#2a2a2a] text-gray-300 hover:bg-gray-700'
+                            }`}
+                          >
+                            {q.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* Metadata summary */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -581,7 +618,9 @@ export default function DownloadModal({
                     </label>
                   ) : (
                     <span className="text-xs text-gray-400">
-                      Định dạng: Video MPEG-TS (.ts) — chất lượng gốc
+                      {format === 'mp4'
+                        ? 'Tự động đóng gói chuẩn MP4 — phát trực tiếp trên mọi thiết bị'
+                        : 'Định dạng gốc MPEG-TS (.ts) — không xử lý lại'}
                     </span>
                   )}
 
@@ -665,7 +704,9 @@ export default function DownloadModal({
                       ({formatBytes(progress.downloadedBytes)})
                     </p>
                     <p className="text-xs text-gray-400 mt-1">
-                      Mẹo: File .ts phát mượt trên Windows Media Player, VLC, MX Player, Infuse.
+                      {progress.filename?.endsWith('.mp4')
+                        ? 'File .mp4 tương thích trực tiếp trên Windows, macOS, iPhone, Android và Smart TV.'
+                        : 'File .ts phát mượt trên Windows Media Player, VLC, MX Player, Infuse.'}
                     </p>
                   </div>
                 </div>

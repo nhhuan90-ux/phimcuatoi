@@ -43,11 +43,14 @@ export interface HlsSegmentKey {
   iv?: Uint8Array;
 }
 
+export type DownloadFormat = 'mp4' | 'ts';
+
 export interface HlsSegment {
   url: string;
   duration: number;
   index: number;
   isAd: boolean;
+  discontinuityBefore: boolean;
   key?: HlsSegmentKey;
   mediaSequence: number;
 }
@@ -123,7 +126,11 @@ export const formatDuration = (seconds: number): string => {
   return `${s}s`;
 };
 
-export const buildSafeFilename = (movieName: string, epName?: string, ext: string = 'ts'): string => {
+export const buildSafeFilename = (
+  movieName: string,
+  epName?: string,
+  ext: string = 'mp4'
+): string => {
   const cleanPart = (str: string) =>
     str
       .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
@@ -359,6 +366,7 @@ const parseMediaPlaylistText = (
   let currentKey: HlsSegmentKey | undefined;
   let pendingDuration = 0;
   let inDiscontinuityBlock = false;
+  let pendingDiscontinuity = false;
   let isEncrypted = false;
 
   const segments: HlsSegment[] = [];
@@ -371,6 +379,7 @@ const parseMediaPlaylistText = (
       mediaSequence = parseInt(line.split(':')[1] || '0', 10) || 0;
     } else if (line.startsWith('#EXT-X-DISCONTINUITY')) {
       inDiscontinuityBlock = true;
+      pendingDiscontinuity = true;
     } else if (line.startsWith('#EXT-X-KEY:')) {
       const attrs = parseAttributes(line.slice('#EXT-X-KEY:'.length));
       const method = (attrs['METHOD'] || 'NONE').toUpperCase();
@@ -397,12 +406,14 @@ const parseMediaPlaylistText = (
         duration: pendingDuration,
         index: segments.length,
         isAd,
+        discontinuityBefore: pendingDiscontinuity,
         key: currentKey ? { ...currentKey } : undefined,
         mediaSequence: mediaSequence + seqOffset,
       });
 
       seqOffset++;
       pendingDuration = 0;
+      pendingDiscontinuity = false;
       // Keep inDiscontinuityBlock true while consecutive ad segments match; reset once normal segment resumes
       if (!matchesAdPattern) {
         inDiscontinuityBlock = false;
@@ -502,20 +513,228 @@ export const loadHlsPlaylist = async (
  * Must be called directly inside a user click gesture!
  */
 export const requestSaveFileHandle = async (
-  suggestedName: string
+  suggestedName: string,
+  format: DownloadFormat = 'mp4'
 ): Promise<FileSystemFileHandleLike | null> => {
   if (!supportsFileSystemAccess()) return null;
   const picker = (window as any).showSaveFilePicker;
   const handle = await picker({
     suggestedName,
-    types: [
-      {
-        description: 'Video MPEG-TS (.ts)',
-        accept: { 'video/mp2t': ['.ts'] },
-      },
-    ],
+    types:
+      format === 'mp4'
+        ? [
+            {
+              description: 'Video MP4 (.mp4)',
+              accept: { 'video/mp4': ['.mp4'] },
+            },
+          ]
+        : [
+            {
+              description: 'Video MPEG-TS (.ts)',
+              accept: { 'video/mp2t': ['.ts'] },
+            },
+          ],
   });
   return handle as FileSystemFileHandleLike;
+};
+
+// =====================================================
+// ISO BMFF / MP4 Box Patching & mux.js Transmuxer
+// =====================================================
+
+const readBoxType = (buf: Uint8Array, pos: number): string =>
+  String.fromCharCode(buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]);
+
+const isIsoBmffSegment = (data: Uint8Array): boolean => {
+  if (data.length < 8) return false;
+  const boxType = readBoxType(data, 0);
+  return boxType === 'ftyp' || boxType === 'styp' || boxType === 'moof';
+};
+
+/**
+ * Patches mvhd, tkhd, and mdhd durations in an MP4 init segment (ftyp + moov)
+ * so media players immediately show the exact total movie duration and allow seeking.
+ */
+const patchInitSegmentDuration = (initSegment: Uint8Array, totalDurationSec: number): Uint8Array => {
+  if (!totalDurationSec || totalDurationSec <= 0) return initSegment;
+  const out = new Uint8Array(initSegment);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+
+  let mvhdTimescale = 90000;
+
+  const walk = (start: number, end: number) => {
+    let pos = start;
+    while (pos + 8 <= end) {
+      let size = view.getUint32(pos, false);
+      if (size === 0) size = end - pos;
+      if (size < 8 || pos + size > end) break;
+      const type = readBoxType(out, pos);
+
+      if (type === 'mvhd' && pos + 28 <= end) {
+        const version = out[pos + 8];
+        if (version === 0 && pos + 28 <= pos + size) {
+          mvhdTimescale = view.getUint32(pos + 20, false) || 90000;
+          const dur = Math.min(0xfffffffe, Math.round(totalDurationSec * mvhdTimescale));
+          view.setUint32(pos + 24, dur >>> 0, false);
+        } else if (version === 1 && pos + 40 <= pos + size) {
+          mvhdTimescale = view.getUint32(pos + 28, false) || 90000;
+          const dur = BigInt(Math.round(totalDurationSec * mvhdTimescale));
+          view.setBigUint64(pos + 32, dur, false);
+        }
+      } else if (type === 'tkhd') {
+        const version = out[pos + 8];
+        if (version === 0 && pos + 32 <= pos + size) {
+          const dur = Math.min(0xfffffffe, Math.round(totalDurationSec * mvhdTimescale));
+          view.setUint32(pos + 28, dur >>> 0, false);
+        } else if (version === 1 && pos + 44 <= pos + size) {
+          const dur = BigInt(Math.round(totalDurationSec * mvhdTimescale));
+          view.setBigUint64(pos + 36, dur, false);
+        }
+      } else if (type === 'mdhd') {
+        const version = out[pos + 8];
+        if (version === 0 && pos + 28 <= pos + size) {
+          const ts = view.getUint32(pos + 20, false) || 90000;
+          const dur = Math.min(0xfffffffe, Math.round(totalDurationSec * ts));
+          view.setUint32(pos + 24, dur >>> 0, false);
+        } else if (version === 1 && pos + 40 <= pos + size) {
+          const ts = view.getUint32(pos + 28, false) || 90000;
+          const dur = BigInt(Math.round(totalDurationSec * ts));
+          view.setBigUint64(pos + 32, dur, false);
+        }
+      } else if (type === 'moov' || type === 'trak' || type === 'mdia') {
+        walk(pos + 8, pos + size);
+      }
+
+      pos += size;
+    }
+  };
+
+  walk(0, out.length);
+  return out;
+};
+
+/**
+ * Ensures moof -> mfhd sequence numbers increase monotonically across the entire MP4 file
+ * (including across #EXT-X-DISCONTINUITY transmuxer resets).
+ */
+const patchMoofSequenceNumbers = (
+  fragment: Uint8Array,
+  seqRef: { value: number }
+): Uint8Array => {
+  const out = new Uint8Array(fragment);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+
+  let pos = 0;
+  while (pos + 8 <= out.length) {
+    let size = view.getUint32(pos, false);
+    if (size === 0) size = out.length - pos;
+    if (size < 8 || pos + size > out.length) break;
+    const type = readBoxType(out, pos);
+
+    if (type === 'moof') {
+      let cpos = pos + 8;
+      const cend = pos + size;
+      while (cpos + 8 <= cend) {
+        let csize = view.getUint32(cpos, false);
+        if (csize === 0) csize = cend - cpos;
+        if (csize < 8 || cpos + csize > cend) break;
+        if (readBoxType(out, cpos) === 'mfhd' && cpos + 16 <= cend) {
+          view.setUint32(cpos + 12, seqRef.value >>> 0, false);
+          seqRef.value++;
+          break;
+        }
+        cpos += csize;
+      }
+    }
+
+    pos += size;
+  }
+
+  return out;
+};
+
+interface Mp4TransmuxerController {
+  processSegment: (
+    tsData: Uint8Array,
+    durationSec: number,
+    isDiscontinuity: boolean
+  ) => Uint8Array[];
+  dispose: () => void;
+}
+
+const createMp4Transmuxer = async (
+  totalDurationSec: number
+): Promise<Mp4TransmuxerController> => {
+  const muxMod: any = await import('mux.js');
+  const mp4 = muxMod?.default?.mp4 || muxMod?.mp4;
+  if (!mp4?.Transmuxer) {
+    throw new Error('Không thể khởi tạo bộ chuyển đổi MP4 (mux.js).');
+  }
+
+  let transmuxer = new mp4.Transmuxer({
+    keepOriginalTimestamps: false,
+    remux: true,
+  });
+  let hasEmittedInit = false;
+  let cumulativeTimeSec = 0;
+  const seqRef = { value: 1 };
+
+  const processSegment = (
+    rawData: Uint8Array,
+    durationSec: number,
+    isDiscontinuity: boolean
+  ): Uint8Array[] => {
+    // If stream segments are already ISO BMFF / fMP4 (.m4s), pass through directly
+    if (isIsoBmffSegment(rawData)) {
+      cumulativeTimeSec += durationSec;
+      return [rawData];
+    }
+
+    if (isDiscontinuity && hasEmittedInit) {
+      try {
+        transmuxer.dispose();
+      } catch {
+        // ignore
+      }
+      transmuxer = new mp4.Transmuxer({
+        keepOriginalTimestamps: false,
+        remux: true,
+      });
+      transmuxer.setBaseMediaDecodeTime(Math.round(cumulativeTimeSec * 90000));
+    }
+
+    const emitted: Uint8Array[] = [];
+    const onData = (segment: { initSegment?: Uint8Array; data?: Uint8Array }) => {
+      if (!hasEmittedInit && segment.initSegment && segment.initSegment.byteLength > 0) {
+        emitted.push(patchInitSegmentDuration(segment.initSegment, totalDurationSec));
+        hasEmittedInit = true;
+      }
+      if (segment.data && segment.data.byteLength > 0) {
+        emitted.push(patchMoofSequenceNumbers(segment.data, seqRef));
+      }
+    };
+
+    transmuxer.on('data', onData);
+    try {
+      transmuxer.push(rawData);
+      transmuxer.flush();
+    } finally {
+      transmuxer.off('data', onData);
+    }
+
+    cumulativeTimeSec += durationSec;
+    return emitted;
+  };
+
+  const dispose = () => {
+    try {
+      transmuxer.dispose();
+    } catch {
+      // ignore
+    }
+  };
+
+  return { processSegment, dispose };
 };
 
 /**
@@ -576,6 +795,7 @@ const fetchSegmentWithRetry = async (
 export interface StartDownloadOptions {
   playlist: HlsPlaylistInfo;
   filename: string;
+  format?: DownloadFormat;
   skipAds?: boolean;
   concurrency?: number;
   fileHandle?: FileSystemFileHandleLike | null;
@@ -586,24 +806,41 @@ export interface StartDownloadOptions {
 export const downloadHlsVideo = async ({
   playlist,
   filename,
+  format = 'mp4',
   skipAds = true,
   concurrency = 6,
   fileHandle = null,
   signal,
   onProgress,
 }: StartDownloadOptions): Promise<void> => {
-  const segments = skipAds
-    ? playlist.segments.filter((s) => !s.isAd)
-    : playlist.segments;
+  // Preserve discontinuity marker if an ad block right before a segment was skipped
+  const segments: HlsSegment[] = [];
+  let skippedBeforeNext = false;
+  for (const s of playlist.segments) {
+    if (skipAds && s.isAd) {
+      skippedBeforeNext = true;
+      continue;
+    }
+    segments.push(
+      skippedBeforeNext && !s.discontinuityBefore
+        ? { ...s, discontinuityBefore: true }
+        : s
+    );
+    skippedBeforeNext = false;
+  }
 
   if (segments.length === 0) {
     throw new Error('Không tìm thấy phân đoạn video nào để tải xuống.');
   }
 
   const totalSegments = segments.length;
+  const effectiveDuration = segments.reduce((sum, s) => sum + s.duration, 0);
   const usedDirectDisk = Boolean(fileHandle);
   let writable: FileSystemWritableFileStreamLike | null = null;
   const memoryChunks: Uint8Array[] = [];
+
+  const mp4Controller =
+    format === 'mp4' ? await createMp4Transmuxer(effectiveDuration) : null;
 
   if (fileHandle) {
     writable = await fileHandle.createWritable();
@@ -673,12 +910,24 @@ export const downloadHlsVideo = async ({
   const scheduleFlush = () => {
     flushPromise = flushPromise.then(async () => {
       while (readyMap.has(nextToWrite)) {
-        const chunk = readyMap.get(nextToWrite)!;
+        const rawChunk = readyMap.get(nextToWrite)!;
+        const segMeta = segments[nextToWrite];
         readyMap.delete(nextToWrite);
-        if (writable) {
-          await writable.write(chunk as BufferSource);
-        } else {
-          memoryChunks.push(chunk);
+
+        const outputChunks = mp4Controller
+          ? mp4Controller.processSegment(
+              rawChunk,
+              segMeta.duration,
+              segMeta.discontinuityBefore
+            )
+          : [rawChunk];
+
+        for (const outChunk of outputChunks) {
+          if (writable) {
+            await writable.write(outChunk as BufferSource);
+          } else {
+            memoryChunks.push(outChunk);
+          }
         }
         nextToWrite++;
       }
@@ -737,6 +986,7 @@ export const downloadHlsVideo = async ({
     await scheduleFlush();
 
     if (signal.aborted || fatalError?.name === 'AbortError') {
+      mp4Controller?.dispose();
       if (writable) {
         try {
           await writable.abort();
@@ -768,7 +1018,8 @@ export const downloadHlsVideo = async ({
     if (writable) {
       await writable.close();
     } else {
-      const blob = new Blob(memoryChunks as BlobPart[], { type: 'video/mp2t' });
+      const mimeType = format === 'mp4' ? 'video/mp4' : 'video/mp2t';
+      const blob = new Blob(memoryChunks as BlobPart[], { type: mimeType });
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
@@ -779,8 +1030,10 @@ export const downloadHlsVideo = async ({
       setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     }
 
+    mp4Controller?.dispose();
     emitProgress('completed', true);
   } catch (err: any) {
+    mp4Controller?.dispose();
     if (writable) {
       try {
         await writable.abort();

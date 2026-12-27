@@ -213,20 +213,25 @@ export default {
             referer = 'https://wogplayer.top/';
           } else if (targetUrl.includes('gooqlevideo') || targetUrl.includes('vlstream') || targetUrl.includes('vlxx')) {
             referer = 'https://play.vlstream.net/';
-          } else if (targetUrl.includes('subjav')) {
+          } else if (targetUrl.includes('subjav') || targetUrl.includes('apistream.st')) {
             referer = 'https://subjav.video/';
           } else {
             referer = targetUrl;
           }
         }
 
-        const fetchWithReferer = (ref) => fetch(targetUrl, {
-          headers: {
+        const incomingRange = request.headers.get('Range');
+        const fetchWithReferer = (ref) => {
+          const reqHeaders = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
             'Referer': ref,
             'Origin': (() => { try { return new URL(ref).origin; } catch { return ''; } })()
+          };
+          if (incomingRange) {
+            reqHeaders['Range'] = incomingRange;
           }
-        });
+          return fetch(targetUrl, { headers: reqHeaders });
+        };
 
         let upstream = await fetchWithReferer(referer);
 
@@ -286,6 +291,7 @@ export default {
             }
             return baseUrl + raw;
           };
+          const hasByteRange = text.includes('#EXT-X-BYTERANGE') || text.includes('BYTERANGE=');
           const lines = text.split('\n').map(line => {
             const trimmed = line.trim();
             if (!trimmed) return line;
@@ -295,10 +301,21 @@ export default {
                 return `URI="/api/proxy/hls?url=${encodeURIComponent(absKey)}&referer=${encodeURIComponent(referer)}"`;
               });
             }
+            if (trimmed.startsWith('#EXT-X-MAP') && trimmed.includes('URI="')) {
+              return trimmed.replace(/URI="([^"]+)"/, (_, uri) => {
+                const absMap = resolveRelative(uri);
+                // When BYTERANGE is used, hls.js sends Range header which fails CORS preflight on tiktokcdn.com -> proxy through same-origin worker
+                if (!hasByteRange && absMap.includes('.tiktokcdn.com/')) {
+                  return `URI="${absMap}"`;
+                }
+                return `URI="/api/proxy/hls?url=${encodeURIComponent(absMap)}&referer=${encodeURIComponent(referer)}"`;
+              });
+            }
             if (trimmed.startsWith('#')) return line;
             const segUrl = resolveRelative(trimmed);
-            // ByteDance tiktokcdn.com segment URLs support CORS (*) with no Referer check -> fetch directly for full speed & 0 proxy bandwidth
-            if (segUrl.includes('.tiktokcdn.com/') && !segUrl.includes('.m3u8')) {
+            // ByteDance tiktokcdn.com segment URLs support simple CORS (*) with no Referer check,
+            // EXCEPT when #EXT-X-BYTERANGE triggers a Range CORS preflight (rejected by tiktokcdn.com) -> proxy byte-ranged streams
+            if (!hasByteRange && segUrl.includes('.tiktokcdn.com/') && !segUrl.includes('.m3u8')) {
               return segUrl;
             }
             return `/api/proxy/hls?url=${encodeURIComponent(segUrl)}&referer=${encodeURIComponent(referer)}`;
@@ -312,13 +329,23 @@ export default {
           });
         }
 
+        const respHeaders = {
+          'Content-Type': contentType || 'video/MP2T',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
+          'Cache-Control': upstream.status === 206 ? 'no-store' : 'public, max-age=86400',
+          'Vary': 'Range'
+        };
+        const contentRange = upstream.headers.get('content-range');
+        if (contentRange) respHeaders['Content-Range'] = contentRange;
+        const acceptRanges = upstream.headers.get('accept-ranges');
+        if (acceptRanges) respHeaders['Accept-Ranges'] = acceptRanges;
+        const contentLength = upstream.headers.get('content-length');
+        if (contentLength) respHeaders['Content-Length'] = contentLength;
+
         return new Response(upstream.body, {
           status: upstream.status,
-          headers: {
-            'Content-Type': contentType || 'video/MP2T',
-            'Access-Control-Allow-Origin': '*',
-            'Cache-Control': 'public, max-age=86400'
-          }
+          headers: respHeaders
         });
       } catch (err) {
         return new Response('Proxy error: ' + err.message, { status: 502, headers: { 'Access-Control-Allow-Origin': '*' } });
@@ -582,27 +609,30 @@ export default {
       // 4. SubJAV (Direct HLS from subjav.video / subjav.baby)
       if (source === 'subjav') {
         const subjavDomains = ['subjav.video', 'subjav.baby'];
-        for (const sd of subjavDomains) {
-          try {
-            const pRes = await fetch(`https://${sd}/wp-json/ecyihz/v1/player/?id=${encodeURIComponent(id)}&server=${encodeURIComponent(server)}`, {
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-                'Referer': `https://${sd}/`
-              }
-            });
-            if (pRes.ok) {
-              const pData = await pRes.json();
-              if (pData && pData.data) {
-                const mMatch = pData.data.match(/file:\s*['"](https?:\/\/[^'"]+\.m3u8[^'"]*)['"]/i)
-                  || pData.data.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
-                const m3u8Url = mMatch ? (mMatch[1] || mMatch[0]) : null;
-                if (m3u8Url) {
-                  const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(m3u8Url)}&referer=${encodeURIComponent(`https://${sd}/`)}`;
-                  return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+        const serverCandidates = server === '1' ? ['1', '2'] : [server, '1'];
+        for (const srv of serverCandidates) {
+          for (const sd of subjavDomains) {
+            try {
+              const pRes = await fetch(`https://${sd}/wp-json/ecyihz/v1/player/?id=${encodeURIComponent(id)}&server=${encodeURIComponent(srv)}`, {
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+                  'Referer': `https://${sd}/`
+                }
+              });
+              if (pRes.ok) {
+                const pData = await pRes.json();
+                if (pData && pData.data && typeof pData.data === 'string') {
+                  const mMatch = pData.data.match(/file:\s*['"](https?:\/\/[^'"]+\.m3u8[^'"]*)['"]/i)
+                    || pData.data.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
+                  const m3u8Url = mMatch ? (mMatch[1] || mMatch[0]) : null;
+                  if (m3u8Url) {
+                    const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(m3u8Url)}&referer=${encodeURIComponent(`https://${sd}/`)}`;
+                    return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
+                  }
                 }
               }
-            }
-          } catch (e) {}
+            } catch (e) {}
+          }
         }
         return new Response(JSON.stringify({ url: `https://subjav.video/player/${encodeURIComponent(id)}/`, type: 'iframe' }), { headers: corsHeaders });
       }

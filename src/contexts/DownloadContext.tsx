@@ -147,13 +147,14 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const filename = buildSafeFilename(movie?.name || 'phim', episodeName, format);
+      const effectiveFormat: DownloadFormat = playlist.isFmp4 ? 'mp4' : format;
+      const filename = buildSafeFilename(movie?.name || 'phim', episodeName, effectiveFormat);
 
       // Must be called synchronously inside the user click gesture
       let fileHandle = null;
       if (supportsFileSystemAccess()) {
         try {
-          fileHandle = await requestSaveFileHandle(filename, format);
+          fileHandle = await requestSaveFileHandle(filename, effectiveFormat);
         } catch (err: any) {
           if (err?.name === 'AbortError') {
             return;
@@ -175,7 +176,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
         episodeName,
         episodeSlug,
         posterUrl: movie?.thumb_url || movie?.poster_url || '',
-        format,
+        format: effectiveFormat,
         progress: {
           ...INITIAL_DOWNLOAD_PROGRESS,
           status: 'downloading',
@@ -188,7 +189,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
         await downloadHlsVideo({
           playlist,
           filename: finalName,
-          format,
+          format: effectiveFormat,
           skipAds,
           concurrency: isProxied ? 4 : 6,
           fileHandle,

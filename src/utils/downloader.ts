@@ -43,6 +43,17 @@ export interface HlsSegmentKey {
   iv?: Uint8Array;
 }
 
+export interface HlsByteRange {
+  length: number;
+  offset: number;
+}
+
+export interface HlsSegmentMap {
+  uri: string;
+  byteRange?: HlsByteRange;
+  key?: HlsSegmentKey;
+}
+
 export type DownloadFormat = 'mp4' | 'ts';
 
 export interface HlsSegment {
@@ -52,6 +63,8 @@ export interface HlsSegment {
   isAd: boolean;
   discontinuityBefore: boolean;
   key?: HlsSegmentKey;
+  byteRange?: HlsByteRange;
+  map?: HlsSegmentMap;
   mediaSequence: number;
 }
 
@@ -64,6 +77,7 @@ export interface HlsPlaylistInfo {
   totalDuration: number;
   estimatedSizeBytes: number;
   isEncrypted: boolean;
+  isFmp4: boolean;
 }
 
 export type DownloadStatus =
@@ -350,6 +364,21 @@ const formatQualityLabel = (resolution?: string, bandwidth?: number): string => 
   return 'Chất lượng gốc';
 };
 
+const parseByteRangeValue = (
+  raw: string,
+  prevOffset: number
+): HlsByteRange | undefined => {
+  const parts = raw.trim().split('@');
+  const length = parseInt(parts[0], 10);
+  if (!Number.isFinite(length) || length <= 0) return undefined;
+  const offset =
+    parts.length > 1 && parts[1] !== ''
+      ? parseInt(parts[1], 10)
+      : prevOffset;
+  if (!Number.isFinite(offset) || offset < 0) return undefined;
+  return { length, offset };
+};
+
 const parseMediaPlaylistText = (
   text: string,
   playlistUrl: string,
@@ -360,6 +389,7 @@ const parseMediaPlaylistText = (
   totalDuration: number;
   estimatedSizeBytes: number;
   isEncrypted: boolean;
+  isFmp4: boolean;
 } => {
   const lines = text
     .split(/\r?\n/)
@@ -368,10 +398,15 @@ const parseMediaPlaylistText = (
 
   let mediaSequence = 0;
   let currentKey: HlsSegmentKey | undefined;
+  let currentMap: HlsSegmentMap | undefined;
   let pendingDuration = 0;
+  let pendingByteRange: HlsByteRange | undefined;
+  let lastByteRangeEnd = 0;
+  let lastSegUrl = '';
   let inDiscontinuityBlock = false;
   let pendingDiscontinuity = false;
   let isEncrypted = false;
+  let isFmp4 = false;
 
   const segments: HlsSegment[] = [];
   let seqOffset = 0;
@@ -384,6 +419,25 @@ const parseMediaPlaylistText = (
     } else if (line.startsWith('#EXT-X-DISCONTINUITY')) {
       inDiscontinuityBlock = true;
       pendingDiscontinuity = true;
+    } else if (line.startsWith('#EXT-X-MAP:')) {
+      const attrs = parseAttributes(line.slice('#EXT-X-MAP:'.length));
+      if (attrs['URI']) {
+        isFmp4 = true;
+        const mapUri = attrs['URI'].startsWith('/api/proxy/hls')
+          ? resolveAbsoluteUrl(attrs['URI'], playlistUrl)
+          : resolvePlaylistResourceUrl(attrs['URI'], playlistUrl);
+        const mapRange = attrs['BYTERANGE']
+          ? parseByteRangeValue(attrs['BYTERANGE'], 0)
+          : undefined;
+        currentMap = {
+          uri: mapUri,
+          byteRange: mapRange,
+          key: currentKey ? { ...currentKey } : undefined,
+        };
+      }
+    } else if (line.startsWith('#EXT-X-BYTERANGE:')) {
+      const rawBr = line.slice('#EXT-X-BYTERANGE:'.length);
+      pendingByteRange = parseByteRangeValue(rawBr, lastByteRangeEnd);
     } else if (line.startsWith('#EXT-X-KEY:')) {
       const attrs = parseAttributes(line.slice('#EXT-X-KEY:'.length));
       const method = (attrs['METHOD'] || 'NONE').toUpperCase();
@@ -393,7 +447,11 @@ const parseMediaPlaylistText = (
         isEncrypted = true;
         currentKey = {
           method,
-          uri: attrs['URI'] ? resolvePlaylistResourceUrl(attrs['URI'], playlistUrl) : undefined,
+          uri: attrs['URI']
+            ? attrs['URI'].startsWith('/api/proxy/hls')
+              ? resolveAbsoluteUrl(attrs['URI'], playlistUrl)
+              : resolvePlaylistResourceUrl(attrs['URI'], playlistUrl)
+            : undefined,
           iv: attrs['IV'] ? hexToBytes(attrs['IV']) : undefined,
         };
       }
@@ -405,6 +463,17 @@ const parseMediaPlaylistText = (
       const matchesAdPattern = AD_SEGMENT_PATTERNS.some((re) => re.test(line) || re.test(segUrl));
       const isAd = inDiscontinuityBlock && matchesAdPattern;
 
+      let segByteRange = pendingByteRange;
+      if (segByteRange) {
+        if (segUrl !== lastSegUrl && !line.includes('@') && segByteRange.offset === lastByteRangeEnd) {
+          // Explicit offset was already parsed; only update running offset for same-URI sequential sub-ranges
+        }
+        lastByteRangeEnd = segByteRange.offset + segByteRange.length;
+      } else {
+        lastByteRangeEnd = 0;
+      }
+      lastSegUrl = segUrl;
+
       segments.push({
         url: segUrl,
         duration: pendingDuration,
@@ -412,11 +481,14 @@ const parseMediaPlaylistText = (
         isAd,
         discontinuityBefore: pendingDiscontinuity,
         key: currentKey ? { ...currentKey } : undefined,
+        byteRange: segByteRange,
+        map: currentMap ? { ...currentMap } : undefined,
         mediaSequence: mediaSequence + seqOffset,
       });
 
       seqOffset++;
       pendingDuration = 0;
+      pendingByteRange = undefined;
       pendingDiscontinuity = false;
       // Keep inDiscontinuityBlock true while consecutive ad segments match; reset once normal segment resumes
       if (!matchesAdPattern) {
@@ -428,9 +500,17 @@ const parseMediaPlaylistText = (
   const adSegmentCount = segments.filter((s) => s.isAd).length;
   const nonAdSegments = segments.filter((s) => !s.isAd);
   const totalDuration = nonAdSegments.reduce((sum, s) => sum + s.duration, 0);
-  // Estimate size from declared bandwidth, or default ~2.8 Mbps if unknown
+  // If byte-ranges are declared on all segments, compute exact size directly!
+  const exactByteRangeSum =
+    nonAdSegments.length > 0 && nonAdSegments.every((s) => s.byteRange && s.byteRange.length > 0)
+      ? nonAdSegments.reduce((sum, s) => sum + (s.byteRange?.length || 0), 0)
+      : 0;
+  // Estimate size from exact byte ranges, declared bandwidth, or default ~2.8 Mbps
   const bitsPerSec = bandwidth && bandwidth > 100_000 ? bandwidth : 2_800_000;
-  const estimatedSizeBytes = Math.round((bitsPerSec / 8) * totalDuration);
+  const estimatedSizeBytes =
+    exactByteRangeSum > 0
+      ? exactByteRangeSum
+      : Math.round((bitsPerSec / 8) * totalDuration);
 
   return {
     segments,
@@ -438,6 +518,7 @@ const parseMediaPlaylistText = (
     totalDuration,
     estimatedSizeBytes,
     isEncrypted,
+    isFmp4,
   };
 };
 
@@ -552,7 +633,29 @@ const readBoxType = (buf: Uint8Array, pos: number): string =>
 const isIsoBmffSegment = (data: Uint8Array): boolean => {
   if (data.length < 8) return false;
   const boxType = readBoxType(data, 0);
-  return boxType === 'ftyp' || boxType === 'styp' || boxType === 'moof';
+  return boxType === 'ftyp' || boxType === 'styp' || boxType === 'moof' || boxType === 'sidx';
+};
+
+/**
+ * Checks whether a valid ISO BMFF box header (ftyp/styp/moof) begins at `offset`.
+ */
+const isValidIsoBoxAt = (data: Uint8Array, offset: number): boolean => {
+  if (offset < 0 || offset + 8 > data.length) return false;
+  const b4 = data[offset + 4];
+  const b5 = data[offset + 5];
+  const b6 = data[offset + 6];
+  const b7 = data[offset + 7];
+  const isFtyp = b4 === 0x66 && b5 === 0x74 && b6 === 0x79 && b7 === 0x70; // ftyp
+  const isStyp = b4 === 0x73 && b5 === 0x74 && b6 === 0x79 && b7 === 0x70; // styp
+  const isMoof = b4 === 0x6d && b5 === 0x6f && b6 === 0x6f && b7 === 0x66; // moof
+  if (!isFtyp && !isStyp && !isMoof) return false;
+  const size =
+    ((data[offset] << 24) |
+      (data[offset + 1] << 16) |
+      (data[offset + 2] << 8) |
+      data[offset + 3]) >>>
+    0;
+  return size >= 8 && offset + size <= data.length;
 };
 
 /**
@@ -688,10 +791,10 @@ const createMp4Transmuxer = async (
     durationSec: number,
     isDiscontinuity: boolean
   ): Uint8Array[] => {
-    // If stream segments are already ISO BMFF / fMP4 (.m4s), pass through directly
+    // If stream segments are already ISO BMFF / fMP4 (.m4s / CMAF), pass through with monotonic mfhd seq numbers
     if (isIsoBmffSegment(rawData)) {
       cumulativeTimeSec += durationSec;
-      return [rawData];
+      return [patchMoofSequenceNumbers(rawData, seqRef)];
     }
 
     if (isDiscontinuity && hasEmittedInit) {
@@ -742,21 +845,40 @@ const createMp4Transmuxer = async (
 };
 
 /**
- * Strips any fake/disguised header (e.g., PNG/BMP/JPEG header) prepended before the first
- * MPEG-TS sync byte (0x47 repeating every 188 bytes).
+ * Strips any fake/disguised header (e.g., PNG/BMP/JPEG header) prepended before either:
+ *  - An ISO BMFF / fMP4 box (`ftyp`, `styp`, `moof`)
+ *  - An MPEG-TS sync byte (`0x47` repeating every 188 bytes)
  * Returns a fresh tightly-aligned Uint8Array (byteOffset === 0).
  */
-const sanitizeTsSegment = (data: Uint8Array): Uint8Array => {
-  if (data.length < 188) return data;
-  if (data[0] === 0x47 && (data.length < 376 || data[188] === 0x47)) {
+const sanitizeMediaSegment = (data: Uint8Array): Uint8Array => {
+  if (data.length < 8) return data;
+  // Already starts with a valid ISO BMFF box (ftyp / styp / moof / sidx)
+  if (isIsoBmffSegment(data)) {
     return data.byteOffset === 0 ? data : data.slice();
   }
-  const scanLimit = Math.min(data.length - 376, 65536);
-  for (let i = 0; i < scanLimit; i++) {
-    if (data[i] === 0x47 && data[i + 188] === 0x47 && data[i + 376] === 0x47) {
+  // Already starts with MPEG-TS sync byte
+  if (data.length >= 188 && data[0] === 0x47 && (data.length < 376 || data[188] === 0x47)) {
+    return data.byteOffset === 0 ? data : data.slice();
+  }
+
+  // Scan for disguised ISO BMFF box header (e.g. 54-byte BMP / PNG prefix before ftyp/styp/moof)
+  const isoScanLimit = Math.min(data.length - 8, 8192);
+  for (let i = 1; i < isoScanLimit; i++) {
+    if (isValidIsoBoxAt(data, i)) {
       return data.slice(i);
     }
   }
+
+  // Scan for disguised MPEG-TS sync byte (0x47 every 188 bytes)
+  if (data.length >= 377) {
+    const tsScanLimit = Math.min(data.length - 376, 65536);
+    for (let i = 0; i < tsScanLimit; i++) {
+      if (data[i] === 0x47 && data[i + 188] === 0x47 && data[i + 376] === 0x47) {
+        return data.slice(i);
+      }
+    }
+  }
+
   return data;
 };
 
@@ -767,26 +889,67 @@ const createSequenceIv = (seq: number): Uint8Array => {
   return iv;
 };
 
+const isSameOriginUrl = (rawUrl: string): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URL(rawUrl, window.location.href).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+};
+
 const fetchSegmentWithRetry = async (
   url: string,
   signal: AbortSignal,
-  maxRetries: number = 3
+  maxRetries: number = 3,
+  byteRange?: HlsByteRange,
+  preferRangeHeader: boolean = false
 ): Promise<Uint8Array> => {
   let lastError: any;
+  // Use HTTP Range header only when same-origin (proxy) or when single-file byte-ranged stream needs it;
+  // cross-origin per-segment disguised files (e.g. tiktokcdn.com BMP-wrapped fMP4) often reject CORS OPTIONS preflight on Range!
+  let tryRangeHeader = Boolean(byteRange && (preferRangeHeader || isSameOriginUrl(url)));
+
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (signal.aborted) {
       throw new DOMException('Aborted', 'AbortError');
     }
     try {
-      const res = await fetch(url, { signal });
+      const fetchInit: RequestInit = { signal };
+      if (tryRangeHeader && byteRange) {
+        fetchInit.headers = {
+          Range: `bytes=${byteRange.offset}-${byteRange.offset + byteRange.length - 1}`,
+        };
+      }
+      const res = await fetch(url, fetchInit);
       if (!res.ok) {
+        // If server rejected Range header (e.g. 403/416), fall back to full GET + local slice
+        if (tryRangeHeader && (res.status === 403 || res.status === 416 || res.status === 400)) {
+          tryRangeHeader = false;
+          continue;
+        }
         throw new Error(`HTTP ${res.status}`);
       }
       const buffer = await res.arrayBuffer();
-      return new Uint8Array(buffer);
+      let bytes = new Uint8Array(buffer);
+      if (byteRange) {
+        if (res.status === 206 && bytes.byteLength === byteRange.length) {
+          return bytes;
+        }
+        if (byteRange.offset < bytes.byteLength) {
+          const end = Math.min(bytes.byteLength, byteRange.offset + byteRange.length);
+          bytes = bytes.slice(byteRange.offset, end);
+        }
+      }
+      return bytes;
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) {
         throw err;
+      }
+      // CORS preflight rejection on Range throws TypeError -> immediately retry without Range header
+      if (tryRangeHeader) {
+        tryRangeHeader = false;
+        continue;
       }
       lastError = err;
       if (attempt < maxRetries) {
@@ -844,8 +1007,15 @@ export const downloadHlsVideo = async ({
   let writable: FileSystemWritableFileStreamLike | null = null;
   const memoryChunks: Uint8Array[] = [];
 
+  // Native fMP4 streams (#EXT-X-MAP) are always MP4 even if caller passed 'ts'
+  const effectiveFormat: DownloadFormat = playlist.isFmp4 ? 'mp4' : format;
+  // Detect single-file byte-ranged playlists (multiple segments sharing the exact same URL)
+  const uniqueSegUrls = new Set(segments.map((s) => s.url));
+  const isSharedFileByteRange =
+    segments.some((s) => Boolean(s.byteRange)) && uniqueSegUrls.size < segments.length;
+
   const mp4Controller =
-    format === 'mp4' ? await createMp4Transmuxer(effectiveDuration) : null;
+    effectiveFormat === 'mp4' ? await createMp4Transmuxer(effectiveDuration) : null;
 
   if (fileHandle) {
     writable = await fileHandle.createWritable();
@@ -877,12 +1047,42 @@ export const downloadHlsVideo = async ({
   let skippedSegments = 0;
   let downloadedBytes = 0;
   let writtenBytes = 0;
+  let hasWrittenFmp4Init = false;
   let forceNextDiscontinuity = false;
   // Value is Uint8Array for valid segment, or null for skipped/broken 404 segment
   const readyMap = new Map<number, Uint8Array | null>();
   const startTime = Date.now();
   let lastProgressEmit = 0;
   let fatalError: any = null;
+
+  // Pre-fetch #EXT-X-MAP initialization segment (ftyp + moov) for native fMP4/CMAF streams
+  const firstSegmentMap = segments.find((s) => s.map)?.map;
+  let fmp4InitSegment: Uint8Array | null = null;
+  if (firstSegmentMap) {
+    let mapData = await fetchSegmentWithRetry(
+      firstSegmentMap.uri,
+      signal,
+      3,
+      firstSegmentMap.byteRange,
+      isSharedFileByteRange
+    );
+    if (
+      firstSegmentMap.key &&
+      firstSegmentMap.key.method === 'AES-128' &&
+      firstSegmentMap.key.uri
+    ) {
+      const cryptoKey = await getCryptoKey(firstSegmentMap.key.uri);
+      const iv = firstSegmentMap.key.iv || createSequenceIv(0);
+      const decrypted = await crypto.subtle.decrypt(
+        { name: 'AES-CBC', iv: iv as BufferSource },
+        cryptoKey,
+        mapData as BufferSource
+      );
+      mapData = new Uint8Array(decrypted);
+    }
+    const cleanInit = sanitizeMediaSegment(mapData);
+    fmp4InitSegment = patchInitSegmentDuration(cleanInit, effectiveDuration);
+  }
 
   const maxAllowedSkipped = Math.max(10, Math.ceil(totalSegments * 0.1));
   const maxBufferAhead = Math.max(concurrency * 3, 18);
@@ -937,11 +1137,16 @@ export const downloadHlsVideo = async ({
         let outputChunks: Uint8Array[] = [];
         if (mp4Controller) {
           try {
-            outputChunks = mp4Controller.processSegment(
+            if (fmp4InitSegment && !hasWrittenFmp4Init) {
+              outputChunks.push(fmp4InitSegment);
+              hasWrittenFmp4Init = true;
+            }
+            const processed = mp4Controller.processSegment(
               rawChunk,
               segMeta.duration,
               segMeta.discontinuityBefore || forceNextDiscontinuity
             );
+            for (const c of processed) outputChunks.push(c);
             forceNextDiscontinuity = false;
           } catch (transmuxErr) {
             console.warn('[Downloader] Segment transmux skipped:', transmuxErr);
@@ -983,7 +1188,13 @@ export const downloadHlsVideo = async ({
       const seg = segments[idx];
       let cleanData: Uint8Array | null = null;
       try {
-        let data = await fetchSegmentWithRetry(seg.url, signal, 3);
+        let data = await fetchSegmentWithRetry(
+          seg.url,
+          signal,
+          3,
+          seg.byteRange,
+          isSharedFileByteRange
+        );
 
         if (seg.key && seg.key.method === 'AES-128' && seg.key.uri) {
           const cryptoKey = await getCryptoKey(seg.key.uri);
@@ -996,7 +1207,7 @@ export const downloadHlsVideo = async ({
           data = new Uint8Array(decrypted);
         }
 
-        cleanData = sanitizeTsSegment(data);
+        cleanData = sanitizeMediaSegment(data);
         downloadedSegments++;
         downloadedBytes += cleanData.byteLength;
       } catch (err: any) {
@@ -1075,7 +1286,7 @@ export const downloadHlsVideo = async ({
     if (writable) {
       await writable.close();
     } else {
-      const mimeType = format === 'mp4' ? 'video/mp4' : 'video/mp2t';
+      const mimeType = effectiveFormat === 'mp4' ? 'video/mp4' : 'video/mp2t';
       const blob = new Blob(memoryChunks as BlobPart[], { type: mimeType });
       if (blob.size === 0) {
         throw new Error('Trình duyệt không đủ bộ nhớ đệm để xuất file lớn. Hãy chọn chất lượng thấp hơn (720p/480p) hoặc dùng Chrome/Edge trên máy tính.');

@@ -155,6 +155,9 @@ export default function DownloadModal() {
       .then((info) => {
         if (!controller.signal.aborted) {
           setPlaylistInfo(info);
+          if (info.isFmp4) {
+            setFormat('mp4');
+          }
         }
       })
       .catch((err: any) => {
@@ -588,26 +591,28 @@ export default function DownloadModal() {
                         disabled={isDownloading}
                         onClick={() => setFormat('mp4')}
                         className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 focus:ring-2 focus:ring-red-500 outline-none cursor-pointer ${
-                          format === 'mp4'
+                          format === 'mp4' || playlistInfo.isFmp4
                             ? 'bg-red-600 text-white'
                             : 'text-gray-400 hover:text-white'
                         }`}
                       >
-                        MP4 (Thông dụng)
+                        {playlistInfo.isFmp4 ? 'MP4 (Gốc - fMP4)' : 'MP4 (Thông dụng)'}
                       </button>
-                      <button
-                        type="button"
-                        data-focusable="true"
-                        disabled={isDownloading}
-                        onClick={() => setFormat('ts')}
-                        className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 focus:ring-2 focus:ring-red-500 outline-none cursor-pointer ${
-                          format === 'ts'
-                            ? 'bg-red-600 text-white'
-                            : 'text-gray-400 hover:text-white'
-                        }`}
-                      >
-                        TS (Gốc)
-                      </button>
+                      {!playlistInfo.isFmp4 && (
+                        <button
+                          type="button"
+                          data-focusable="true"
+                          disabled={isDownloading}
+                          onClick={() => setFormat('ts')}
+                          className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 focus:ring-2 focus:ring-red-500 outline-none cursor-pointer ${
+                            format === 'ts'
+                              ? 'bg-red-600 text-white'
+                              : 'text-gray-400 hover:text-white'
+                          }`}
+                        >
+                          TS (Gốc)
+                        </button>
+                      )}
                     </div>
                   </div>
 

@@ -153,9 +153,10 @@ export default {
         if (/vlxx\.(phd|ms|app|xyz|luxe)/i.test(rawUrl)) {
           list.push(rawUrl.replace(/vlxx\.(phd|ms|app|xyz|luxe)/i, 'vlxx.net'));
         }
-        if (/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to)/i, 'javhdz.to'));
-          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to)/i, 'javhdz.sh'));
+        if (/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now)/i.test(rawUrl)) {
+          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now)/i, 'javhdz.tv'));
+          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now)/i, 'javhdz.to'));
+          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now)/i, 'javhdz.sh'));
         }
         if (/subjav\.(asia|casa|me|bike|blog|baby|video)/i.test(rawUrl)) {
           list.push(rawUrl.replace(/subjav\.(asia|casa|me|bike|blog|baby|video)/i, 'subjav.video'));
@@ -204,9 +205,10 @@ export default {
 
       try {
         let referer = url.searchParams.get('referer');
+        const isJavhdzTarget = targetUrl.includes('tiktokcdn.top') || targetUrl.includes('javhdz');
         if (!referer) {
-          if (targetUrl.includes('tiktokcdn.top') || targetUrl.includes('javhdz')) {
-            referer = 'https://javhdz.to/';
+          if (isJavhdzTarget) {
+            referer = 'https://javhdz.tv/';
           } else if (targetUrl.includes('vcast') || targetUrl.includes('sdeli') || targetUrl.includes('streamforester') || targetUrl.includes('wogplayer') || targetUrl.includes('mic13za') || targetUrl.includes('hubswiz') || targetUrl.includes('bk11cba')) {
             referer = 'https://wogplayer.top/';
           } else if (targetUrl.includes('gooqlevideo') || targetUrl.includes('vlstream') || targetUrl.includes('vlxx')) {
@@ -228,14 +230,38 @@ export default {
 
         let upstream = await fetchWithReferer(referer);
 
-        // Auto-retry with javhdz.to / javhdz.sh if JAVHDz CDN rejects stale referer with 403
-        if (upstream.status === 403 && (targetUrl.includes('tiktokcdn.top') || targetUrl.includes('javhdz'))) {
-          const altRef = referer.includes('javhdz.to') ? 'https://javhdz.sh/' : 'https://javhdz.to/';
-          const retryRes = await fetchWithReferer(altRef);
-          if (retryRes.ok) {
-            upstream = retryRes;
-            referer = altRef;
+        // Auto-retry with latest JAVHDz domains if CDN rejects stale referer with 403
+        if (upstream.status === 403 && isJavhdzTarget) {
+          const altRefs = ['https://javhdz.tv/', 'https://javhdz.to/', 'https://javhdz.sh/'].filter(r => r !== referer);
+          for (const altRef of altRefs) {
+            const retryRes = await fetchWithReferer(altRef);
+            if (retryRes.ok) {
+              upstream = retryRes;
+              referer = altRef;
+              break;
+            }
           }
+        }
+
+        // Optional non-Cloudflare relay fallback (e.g. Vercel free tier) when Cloudflare WAF blocks CF Worker ASN
+        const relayBase = env?.JAVHDZ_RELAY_URL ? String(env.JAVHDZ_RELAY_URL).replace(/\/+$/, '') : '';
+        if (!upstream.ok && isJavhdzTarget && relayBase && url.searchParams.get('_relayed') !== '1') {
+          try {
+            const relayUrl = `${relayBase}/api/proxy/hls?url=${encodeURIComponent(targetUrl)}&referer=${encodeURIComponent(referer)}&_relayed=1`;
+            const relayRes = await fetch(relayUrl, {
+              headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+            });
+            if (relayRes.ok) {
+              return new Response(relayRes.body, {
+                status: relayRes.status,
+                headers: {
+                  'Content-Type': relayRes.headers.get('content-type') || 'application/vnd.apple.mpegurl; charset=utf-8',
+                  'Access-Control-Allow-Origin': '*',
+                  'Cache-Control': 'no-cache'
+                }
+              });
+            }
+          } catch (e) {}
         }
 
         if (!upstream.ok) {
@@ -269,6 +295,10 @@ export default {
             }
             if (trimmed.startsWith('#')) return line;
             const segUrl = resolveRelative(trimmed);
+            // ByteDance tiktokcdn.com segment URLs support CORS (*) with no Referer check -> fetch directly for full speed & 0 proxy bandwidth
+            if (segUrl.includes('.tiktokcdn.com/') && !segUrl.includes('.m3u8')) {
+              return segUrl;
+            }
             return `/api/proxy/hls?url=${encodeURIComponent(segUrl)}&referer=${encodeURIComponent(referer)}`;
           });
           return new Response(lines.join('\n'), {
@@ -575,9 +605,9 @@ export default {
         return new Response(JSON.stringify({ url: `https://subjav.video/player/${encodeURIComponent(id)}/`, type: 'iframe' }), { headers: corsHeaders });
       }
 
-      // 5. JAVHDz (Stream HLS decoded from javhdz.to / javhdz.sh atob or direct m3u8)
+      // 5. JAVHDz (Stream HLS decoded from javhdz.tv / javhdz.to / javhdz.sh atob or direct m3u8)
       if (source === 'javhdz') {
-        const jDomains = ['javhdz.to', 'javhdz.sh', 'javhdz.page', 'javhdz.cam', 'javhdz.one', 'javhdz.life', 'javhdz.la'];
+        const jDomains = ['javhdz.tv', 'javhdz.to', 'javhdz.now', 'javhdz.sh', 'javhdz.page', 'javhdz.cam', 'javhdz.one', 'javhdz.life', 'javhdz.la'];
         const passedLink = url.searchParams.get('link');
         const candidatePages = [];
         if (passedLink && passedLink.startsWith('http')) {
@@ -621,15 +651,36 @@ export default {
                 if (m3u8Match) foundStream = m3u8Match[0];
               }
               if (foundStream) {
-                // tiktokcdn.top requires https://javhdz.to/ as Referer
-                const streamReferer = foundStream.includes('tiktokcdn.top') ? 'https://javhdz.to/' : `${origin}/`;
+                const streamReferer = foundStream.includes('tiktokcdn.top') ? 'https://javhdz.tv/' : `${origin}/`;
                 const proxyUrl = `/api/proxy/hls?url=${encodeURIComponent(foundStream)}&referer=${encodeURIComponent(streamReferer)}`;
                 return new Response(JSON.stringify({ videoUrl: proxyUrl, type: 'hls' }), { headers: corsHeaders });
               }
             }
           } catch (e) {}
         }
-        return new Response(JSON.stringify({ error: 'Không lấy được luồng phát từ JAVHDz.' }), { status: 404, headers: corsHeaders });
+
+        // Optional non-Cloudflare relay fallback when Cloudflare WAF blocks CF Worker ASN on javhdz.*
+        const relayBase = env?.JAVHDZ_RELAY_URL ? String(env.JAVHDZ_RELAY_URL).replace(/\/+$/, '') : '';
+        if (relayBase && url.searchParams.get('_relayed') !== '1') {
+          try {
+            const relayParams = new URLSearchParams();
+            if (passedLink) relayParams.set('link', passedLink);
+            relayParams.set('_relayed', '1');
+            const relayRes = await fetch(`${relayBase}/api/video/javhdz/${encodeURIComponent(id)}?${relayParams.toString()}`, {
+              headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+            });
+            if (relayRes.ok) {
+              const relayData = await relayRes.json();
+              if (relayData?.videoUrl) {
+                return new Response(JSON.stringify(relayData), { headers: corsHeaders });
+              }
+            }
+          } catch (e) {}
+        }
+
+        return new Response(JSON.stringify({
+          error: 'JAVHDz hiện chặn máy chủ Cloudflare Workers (HTTP 403). Vui lòng cấu hình biến môi trường JAVHDZ_RELAY_URL (VD: Vercel miễn phí) hoặc chuyển sang nguồn VLXX / JAVSub / SubJAV.'
+        }), { status: 404, headers: corsHeaders });
       }
 
       return new Response(JSON.stringify({ error: 'Nguồn không hỗ trợ: ' + source }), { status: 404, headers: corsHeaders });

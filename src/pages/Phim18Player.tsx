@@ -177,7 +177,7 @@ export default function Phim18Player() {
             }
           } else if (source === 'javhdz') {
             if (detail?.videoUrl) {
-              data = { videoUrl: `/api/proxy/hls?url=${encodeURIComponent(detail.videoUrl)}&referer=${encodeURIComponent('https://javhdz.to/')}`, type: 'hls' };
+              data = { videoUrl: `/api/proxy/hls?url=${encodeURIComponent(detail.videoUrl)}&referer=${encodeURIComponent('https://javhdz.tv/')}`, type: 'hls' };
             }
           }
         }
@@ -201,17 +201,22 @@ export default function Phim18Player() {
     return () => { isMounted = false; };
   }, [source, id, activeServer, retryCount, movie?.link]);
 
-  // For iframe-only sources (like JavTiful), look up whether the same JAV code exists on an HLS-downloadable source
+  // For iframe-only or WAF-blocked sources (JavTiful / JAVHDz), look up whether the same JAV code exists on an HLS-downloadable mirror
   useEffect(() => {
     setMirrorMatch(null);
-    if (source !== 'javtiful' || !id) return;
-    const codeMatch = (movie?.title || id).match(/\b([a-z]{2,6}-\d{2,6})\b/i);
-    const javCode = (codeMatch ? codeMatch[1] : id).toLowerCase();
+    if ((source !== 'javtiful' && source !== 'javhdz') || !id) return;
+    const candidateText = `${movie?.img || ''} ${movie?.title || ''} ${movie?.link || ''} ${id}`;
+    const codeMatch = candidateText.match(/\b([a-z]{2,7}-\d{2,7}|fc2ppv-\d{5,8})\b/i);
+    const javCode = (codeMatch ? codeMatch[1] : (source === 'javtiful' ? id : '')).toLowerCase();
     if (!javCode || javCode.length < 4) return;
 
     let cancelled = false;
+    const mirrorSources = source === 'javhdz'
+      ? ['subjav', 'javsub', 'vlxx']
+      : ['subjav', 'javsub', 'vlxx', 'javhdz'];
+
     const searchMirrors = async () => {
-      for (const mirrorSource of ['javhdz', 'subjav', 'javsub', 'vlxx']) {
+      for (const mirrorSource of mirrorSources) {
         try {
           const res = await fetch(`/data/movies_${mirrorSource}.json`);
           if (!res.ok) continue;
@@ -232,7 +237,7 @@ export default function Phim18Player() {
     };
     searchMirrors();
     return () => { cancelled = true; };
-  }, [source, id, movie?.title]);
+  }, [source, id, movie?.title, movie?.img, movie?.link]);
 
   // Define server list based on source
   const servers = useMemo(() => {
@@ -330,12 +335,26 @@ export default function Phim18Player() {
                 <Play size={24} className="ml-1" />
               </div>
               <h3 className="text-white text-base sm:text-lg font-bold mb-2">
-                Yêu cầu mở xem tại trang nguồn
+                {mirrorMatch ? 'Nguồn này đang bị chặn — Đã tìm thấy nguồn dự phòng!' : 'Không thể phát trực tiếp từ nguồn này'}
               </h3>
               <p className="text-zinc-400 text-xs sm:text-sm mb-5 leading-relaxed">
-                Máy chủ <span className="text-zinc-200 font-semibold">{SOURCE_NAMES[source] || source.toUpperCase()}</span> chặn nhúng vào trang ngoài để bảo vệ bản quyền. Bấm nút dưới đây để mở xem trực tiếp video tại trang gốc:
+                {error}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-3">
+                {mirrorMatch && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(
+                        `/phim-18/player?source=${encodeURIComponent(mirrorMatch.source)}&id=${encodeURIComponent(mirrorMatch.id)}`
+                      )
+                    }
+                    className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-sm transition-all duration-200 shadow-xl shadow-emerald-900/30 hover:scale-[1.02] inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Play size={16} />
+                    <span>Xem &amp; Tải MP4 từ {SOURCE_NAMES[mirrorMatch.source] || mirrorMatch.source.toUpperCase()}</span>
+                  </button>
+                )}
                 {movie?.link && (
                   <a
                     href={movie.link}

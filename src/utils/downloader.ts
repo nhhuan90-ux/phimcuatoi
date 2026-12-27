@@ -79,7 +79,9 @@ export interface DownloadProgress {
   status: DownloadStatus;
   downloadedSegments: number;
   totalSegments: number;
+  skippedSegments?: number;
   downloadedBytes: number;
+  writtenBytes?: number;
   estimatedTotalBytes: number;
   percent: number;
   speedBytesPerSec: number;
@@ -134,10 +136,12 @@ export const buildSafeFilename = (
   const cleanPart = (str: string) =>
     str
       .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+      .replace(/[\u{1F000}-\u{1FFFF}]/gu, '')
       .replace(/\s+/g, ' ')
+      .replace(/^[.\s]+|[.\s]+$/g, '')
       .trim();
 
-  const base = cleanPart(movieName || 'phim').slice(0, 80);
+  const base = cleanPart(movieName || 'phim').slice(0, 75) || 'phim';
   const epClean = epName ? cleanPart(epName) : '';
   const epLabel =
     epClean && epClean.toLowerCase() !== 'full'
@@ -738,18 +742,19 @@ const createMp4Transmuxer = async (
 };
 
 /**
- * Strips any fake/disguised header (e.g., PNG header) prepended before the first
+ * Strips any fake/disguised header (e.g., PNG/BMP/JPEG header) prepended before the first
  * MPEG-TS sync byte (0x47 repeating every 188 bytes).
+ * Returns a fresh tightly-aligned Uint8Array (byteOffset === 0).
  */
 const sanitizeTsSegment = (data: Uint8Array): Uint8Array => {
   if (data.length < 188) return data;
   if (data[0] === 0x47 && (data.length < 376 || data[188] === 0x47)) {
-    return data;
+    return data.byteOffset === 0 ? data : data.slice();
   }
-  const scanLimit = Math.min(data.length - 376, 4096);
+  const scanLimit = Math.min(data.length - 376, 65536);
   for (let i = 0; i < scanLimit; i++) {
     if (data[i] === 0x47 && data[i + 188] === 0x47 && data[i + 376] === 0x47) {
-      return data.subarray(i);
+      return data.slice(i);
     }
   }
   return data;
@@ -869,12 +874,17 @@ export const downloadHlsVideo = async ({
   let nextToFetch = 0;
   let nextToWrite = 0;
   let downloadedSegments = 0;
+  let skippedSegments = 0;
   let downloadedBytes = 0;
-  const readyMap = new Map<number, Uint8Array>();
+  let writtenBytes = 0;
+  let forceNextDiscontinuity = false;
+  // Value is Uint8Array for valid segment, or null for skipped/broken 404 segment
+  const readyMap = new Map<number, Uint8Array | null>();
   const startTime = Date.now();
   let lastProgressEmit = 0;
   let fatalError: any = null;
 
+  const maxAllowedSkipped = Math.max(10, Math.ceil(totalSegments * 0.1));
   const maxBufferAhead = Math.max(concurrency * 3, 18);
 
   const emitProgress = (status: DownloadStatus, force = false) => {
@@ -884,19 +894,22 @@ export const downloadHlsVideo = async ({
 
     const elapsedSec = Math.max((now - startTime) / 1000, 0.1);
     const speedBytesPerSec = downloadedBytes / elapsedSec;
+    const processedCount = downloadedSegments + skippedSegments;
     const estimatedTotalBytes =
       downloadedSegments >= 5
         ? Math.round((downloadedBytes / downloadedSegments) * totalSegments)
         : playlist.estimatedSizeBytes;
     const remainingBytes = Math.max(0, estimatedTotalBytes - downloadedBytes);
     const etaSeconds = speedBytesPerSec > 0 ? remainingBytes / speedBytesPerSec : 0;
-    const percent = Math.min(99, Math.round((downloadedSegments / totalSegments) * 100));
+    const percent = Math.min(99, Math.round((processedCount / totalSegments) * 100));
 
     onProgress({
       status,
-      downloadedSegments,
+      downloadedSegments: processedCount,
       totalSegments,
+      skippedSegments,
       downloadedBytes,
+      writtenBytes,
       estimatedTotalBytes,
       percent: status === 'completed' ? 100 : percent,
       speedBytesPerSec,
@@ -910,26 +923,44 @@ export const downloadHlsVideo = async ({
   const scheduleFlush = () => {
     flushPromise = flushPromise.then(async () => {
       while (readyMap.has(nextToWrite)) {
-        const rawChunk = readyMap.get(nextToWrite)!;
+        const rawChunk = readyMap.get(nextToWrite);
         const segMeta = segments[nextToWrite];
         readyMap.delete(nextToWrite);
+        nextToWrite++;
 
-        const outputChunks = mp4Controller
-          ? mp4Controller.processSegment(
+        if (!rawChunk || rawChunk.byteLength === 0) {
+          // Skipped 404/broken segment -> force discontinuity reset on the next valid segment
+          forceNextDiscontinuity = true;
+          continue;
+        }
+
+        let outputChunks: Uint8Array[] = [];
+        if (mp4Controller) {
+          try {
+            outputChunks = mp4Controller.processSegment(
               rawChunk,
               segMeta.duration,
-              segMeta.discontinuityBefore
-            )
-          : [rawChunk];
+              segMeta.discontinuityBefore || forceNextDiscontinuity
+            );
+            forceNextDiscontinuity = false;
+          } catch (transmuxErr) {
+            console.warn('[Downloader] Segment transmux skipped:', transmuxErr);
+            forceNextDiscontinuity = true;
+            continue;
+          }
+        } else {
+          outputChunks = [rawChunk];
+        }
 
         for (const outChunk of outputChunks) {
+          if (!outChunk || outChunk.byteLength === 0) continue;
           if (writable) {
             await writable.write(outChunk as BufferSource);
           } else {
             memoryChunks.push(outChunk);
           }
+          writtenBytes += outChunk.byteLength;
         }
-        nextToWrite++;
       }
     });
     return flushPromise;
@@ -950,6 +981,7 @@ export const downloadHlsVideo = async ({
       nextToFetch++;
 
       const seg = segments[idx];
+      let cleanData: Uint8Array | null = null;
       try {
         let data = await fetchSegmentWithRetry(seg.url, signal, 3);
 
@@ -964,19 +996,34 @@ export const downloadHlsVideo = async ({
           data = new Uint8Array(decrypted);
         }
 
-        const cleanData = sanitizeTsSegment(data);
-        readyMap.set(idx, cleanData);
+        cleanData = sanitizeTsSegment(data);
         downloadedSegments++;
         downloadedBytes += cleanData.byteLength;
-
-        if (idx === nextToWrite) {
-          await scheduleFlush();
-        }
-        emitProgress('downloading');
       } catch (err: any) {
-        if (!fatalError) fatalError = err;
-        break;
+        if (err?.name === 'AbortError' || signal.aborted) {
+          if (!fatalError) fatalError = err;
+          break;
+        }
+        // Tolerate isolated missing/404 segments on upstream CDNs instead of aborting the whole movie
+        skippedSegments++;
+        if (skippedSegments > maxAllowedSkipped) {
+          if (!fatalError) fatalError = err;
+          break;
+        }
+        console.warn(`[Downloader] Skipping failed segment #${idx} (${err?.message || 'error'})`);
+        cleanData = null;
       }
+
+      readyMap.set(idx, cleanData);
+      if (idx === nextToWrite) {
+        try {
+          await scheduleFlush();
+        } catch (writeErr: any) {
+          if (!fatalError) fatalError = writeErr;
+          break;
+        }
+      }
+      emitProgress('downloading');
     }
   };
 
@@ -996,11 +1043,13 @@ export const downloadHlsVideo = async ({
       }
       onProgress({
         status: 'cancelled',
-        downloadedSegments,
+        downloadedSegments: downloadedSegments + skippedSegments,
         totalSegments,
+        skippedSegments,
         downloadedBytes,
+        writtenBytes,
         estimatedTotalBytes: playlist.estimatedSizeBytes,
-        percent: Math.round((downloadedSegments / totalSegments) * 100),
+        percent: Math.round(((downloadedSegments + skippedSegments) / totalSegments) * 100),
         speedBytesPerSec: 0,
         etaSeconds: 0,
         usedDirectDisk,
@@ -1013,6 +1062,14 @@ export const downloadHlsVideo = async ({
       throw fatalError;
     }
 
+    if (writtenBytes === 0) {
+      throw new Error(
+        format === 'mp4'
+          ? 'Không ghi được dữ liệu MP4 (0 byte) — luồng video này có thể không tương thích chuyển đổi MP4. Vui lòng chọn định dạng "TS (Gốc)" và tải lại.'
+          : 'Không ghi được dữ liệu video (0 byte). Vui lòng thử lại hoặc đổi máy chủ khác.'
+      );
+    }
+
     emitProgress('saving', true);
 
     if (writable) {
@@ -1020,6 +1077,9 @@ export const downloadHlsVideo = async ({
     } else {
       const mimeType = format === 'mp4' ? 'video/mp4' : 'video/mp2t';
       const blob = new Blob(memoryChunks as BlobPart[], { type: mimeType });
+      if (blob.size === 0) {
+        throw new Error('Trình duyệt không đủ bộ nhớ đệm để xuất file lớn. Hãy chọn chất lượng thấp hơn (720p/480p) hoặc dùng Chrome/Edge trên máy tính.');
+      }
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;

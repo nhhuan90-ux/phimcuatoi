@@ -1,4 +1,4 @@
-const CACHE_NAME = 'phimcuatoi-v24';
+const CACHE_NAME = 'phimcuatoi-v25';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -41,9 +41,8 @@ self.addEventListener('message', (event) => {
   }
 });
 
-// Fetch: Network-First for HTML & dynamic data JSON, Stale-While-Revalidate for static assets
+// Fetch: NEVER intercept cross-origin video streams, API proxies, or media files
 self.addEventListener('fetch', (event) => {
-  // Only handle GET requests and http/https protocols
   if (event.request.method !== 'GET') return;
 
   let url;
@@ -54,17 +53,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const acceptHeader = event.request.headers.get('accept');
-  const isHtml = event.request.mode === 'navigate' || 
-                 (acceptHeader && acceptHeader.includes('text/html'));
-  const isDataOrApi = url.pathname.includes('/data/') || url.pathname.includes('/api/');
+  // Bypass SW completely for cross-origin URLs, /api/* routes, and media segments
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
+  if (/\.(?:m3u8|ts|mp4|m4s|vl|mp3|webm|mkv)$/i.test(url.pathname)) return;
 
-  if (isHtml || isDataOrApi) {
-    // Network-First for navigation and dynamic data
+  const acceptHeader = event.request.headers.get('accept');
+  const isHtml = event.request.mode === 'navigate' ||
+                 (acceptHeader && acceptHeader.includes('text/html'));
+  const isData = url.pathname.includes('/data/');
+
+  if (isHtml || isData) {
+    // Network-First for navigation and dynamic JSON data
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          if (response.status === 200 || response.status === 0) {
+          if (response.status === 200) {
             const resClone = response.clone();
             caches.open(CACHE_NAME).then((cache) => {
               cache.put(event.request, resClone);
@@ -75,11 +79,11 @@ self.addEventListener('fetch', (event) => {
         .catch(() => caches.match(event.request))
     );
   } else {
-    // Stale-While-Revalidate for images, icons, and bundle chunks
+    // Stale-While-Revalidate for same-origin static assets & JS/CSS bundles
     event.respondWith(
       caches.match(event.request).then((cachedResponse) => {
         const fetchPromise = fetch(event.request).then((networkResponse) => {
-          if (networkResponse.status === 200 || networkResponse.status === 0) {
+          if (networkResponse.status === 200) {
             caches.open(CACHE_NAME).then((cache) => {
               cache.put(event.request, networkResponse.clone());
             });

@@ -387,8 +387,13 @@ export default function DownloadModal() {
                     <p className="font-bold">Tải xuống hoàn tất!</p>
                     <p className="text-xs text-gray-300 mt-1 break-all">
                       Tên file: <span className="text-white font-medium">{progress.filename}</span>{' '}
-                      ({formatBytes(progress.downloadedBytes)})
+                      ({formatBytes(progress.writtenBytes || progress.downloadedBytes)})
                     </p>
+                    {progress.skippedSegments && progress.skippedSegments > 0 ? (
+                      <p className="text-xs text-amber-300 mt-1">
+                        Đã tự động bỏ qua {progress.skippedSegments} phân đoạn bị lỗi 404 từ máy chủ gốc.
+                      </p>
+                    ) : null}
                     <p className="text-xs text-gray-400 mt-1">
                       {progress.filename?.endsWith('.mp4')
                         ? 'File .mp4 tương thích trực tiếp trên Windows, macOS, iPhone, Android và Smart TV.'

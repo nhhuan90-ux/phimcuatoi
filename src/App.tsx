@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useTVMode } from './contexts/TVContext';
+import { DownloadProvider } from './contexts/DownloadContext';
+import DownloadModal from './components/DownloadModal';
+import DownloadFloatingWidget from './components/DownloadFloatingWidget';
 import AuthGate from './components/AuthGate';
 import Layout from './components/Layout';
 import Home from './pages/Home';
@@ -55,8 +58,9 @@ function App() {
   return (
     <AuthGate>
       <BrowserRouter>
-        <RouteController>
-        <Routes>
+        <DownloadProvider>
+          <RouteController>
+          <Routes>
         {/* === TV Routes === */}
         <Route path="/tv" element={<TVLayout />}>
           <Route index element={<TVHome />} />
@@ -88,7 +92,10 @@ function App() {
         {/* === Phim 18+ Player (fullscreen, no layout) === */}
         <Route path="/phim-18/player" element={<Phim18Player />} />
       </Routes>
-      </RouteController>
+          </RouteController>
+          <DownloadModal />
+          <DownloadFloatingWidget />
+        </DownloadProvider>
       </BrowserRouter>
     </AuthGate>
   );

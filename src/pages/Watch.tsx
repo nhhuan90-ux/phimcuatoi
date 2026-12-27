@@ -4,7 +4,7 @@ import { fetchMovieDetail } from '../services/api';
 import VideoPlayer from '../components/VideoPlayer';
 import { getHistoryItem, saveHistoryItem } from '../utils/history';
 import { Moon, Sun, Download } from 'lucide-react';
-import DownloadModal from '../components/DownloadModal';
+import { useDownload } from '../contexts/DownloadContext';
 
 export default function Watch() {
   const { slug, episode } = useParams();
@@ -17,7 +17,7 @@ export default function Watch() {
   const [playerKey, setPlayerKey] = useState(0);
   const [initialTime, setInitialTime] = useState(0);
   const [isLightsOff, setIsLightsOff] = useState(false);
-  const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const { openDownloadModal } = useDownload();
   const lastSavedTime = useRef(0);
   const triedServersRef = useRef<Set<number>>(new Set());
 
@@ -296,7 +296,13 @@ export default function Watch() {
             </button>
             <button
               type="button"
-              onClick={() => setShowDownloadModal(true)}
+              onClick={() =>
+                openDownloadModal({
+                  movie,
+                  initialEpisodeSlug: currentEpData.slug,
+                  initialServerIdx: currentEpData.currentServerIdx,
+                })
+              }
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-sm font-semibold transition-colors flex items-center gap-2 shadow-lg shadow-emerald-600/20 cursor-pointer"
             >
               <Download size={16} /> Tải về máy
@@ -369,14 +375,6 @@ export default function Watch() {
           </div>
         )}
       </div>
-
-      <DownloadModal
-        isOpen={showDownloadModal}
-        onClose={() => setShowDownloadModal(false)}
-        movie={movie}
-        initialEpisodeSlug={currentEpData.slug}
-        initialServerIdx={currentEpData.currentServerIdx}
-      />
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { fetchMovieDetail, searchMovies, getBaseName, normalizeName } from '../s
 import { Play, Calendar, Clock, Globe, Film, RotateCcw, Download } from 'lucide-react';
 import { getHistoryItem } from '../utils/history';
 import MovieCard from '../components/MovieCard';
-import DownloadModal from '../components/DownloadModal';
+import { useDownload } from '../contexts/DownloadContext';
 
 export default function MovieDetail() {
   const { slug } = useParams();
@@ -13,9 +13,7 @@ export default function MovieDetail() {
   const [loading, setLoading] = useState(true);
   const [historyEp, setHistoryEp] = useState<any>(null);
   const [relatedSeasons, setRelatedSeasons] = useState<any[]>([]);
-  const [showDownloadModal, setShowDownloadModal] = useState(false);
-  const [downloadEpSlug, setDownloadEpSlug] = useState<string | undefined>(undefined);
-  const [downloadServerIdx, setDownloadServerIdx] = useState<number>(0);
+  const { openDownloadModal } = useDownload();
 
   useEffect(() => {
     const loadData = async () => {
@@ -144,11 +142,13 @@ export default function MovieDetail() {
               {firstEpisode && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setDownloadEpSlug(historyEp?.epSlug || firstEpisode.slug);
-                    setDownloadServerIdx(0);
-                    setShowDownloadModal(true);
-                  }}
+                  onClick={() =>
+                    openDownloadModal({
+                      movie,
+                      initialEpisodeSlug: historyEp?.epSlug || firstEpisode.slug,
+                      initialServerIdx: 0,
+                    })
+                  }
                   className="mt-3 w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-colors shadow-lg shadow-emerald-600/20 cursor-pointer"
                 >
                   <Download size={20} />
@@ -302,11 +302,13 @@ export default function MovieDetail() {
                   <h3 className="text-xl font-bold border-l-4 border-red-600 pl-3">Danh sách tập</h3>
                   <button
                     type="button"
-                    onClick={() => {
-                      setDownloadEpSlug(historyEp?.epSlug || firstEpisode?.slug);
-                      setDownloadServerIdx(0);
-                      setShowDownloadModal(true);
-                    }}
+                    onClick={() =>
+                      openDownloadModal({
+                        movie,
+                        initialEpisodeSlug: historyEp?.epSlug || firstEpisode?.slug,
+                        initialServerIdx: 0,
+                      })
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-600/40 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                   >
                     <Download size={14} />
@@ -346,14 +348,6 @@ export default function MovieDetail() {
           </div>
         </div>
       </div>
-
-      <DownloadModal
-        isOpen={showDownloadModal}
-        onClose={() => setShowDownloadModal(false)}
-        movie={movie}
-        initialEpisodeSlug={downloadEpSlug}
-        initialServerIdx={downloadServerIdx}
-      />
     </div>
   );
 }

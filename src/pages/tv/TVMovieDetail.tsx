@@ -5,7 +5,7 @@ import { Play, Calendar, Clock, Globe, Film, RotateCcw, Download } from 'lucide-
 import { getHistoryItem } from '../../utils/history';
 import TVFocusable from '../../components/tv/TVFocusable';
 import TVMovieCard from '../../components/tv/TVMovieCard';
-import DownloadModal from '../../components/DownloadModal';
+import { useDownload } from '../../contexts/DownloadContext';
 
 export default function TVMovieDetail() {
   const { slug } = useParams();
@@ -14,7 +14,7 @@ export default function TVMovieDetail() {
   const [loading, setLoading] = useState(true);
   const [historyEp, setHistoryEp] = useState<any>(null);
   const [relatedSeasons, setRelatedSeasons] = useState<any[]>([]);
-  const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const { openDownloadModal } = useDownload();
 
   useEffect(() => {
     const loadData = async () => {
@@ -99,7 +99,13 @@ export default function TVMovieDetail() {
             )}
             {firstEp && (
               <TVFocusable
-                onPress={() => setShowDownloadModal(true)}
+                onPress={() =>
+                  openDownloadModal({
+                    movie,
+                    initialEpisodeSlug: historyEp?.epSlug || firstEp.slug,
+                    initialServerIdx: 0,
+                  })
+                }
                 className="tv-btn tv-btn-secondary"
                 focusClassName="tv-btn-focus"
                 style={{ background: '#059669', color: '#fff' }}
@@ -194,14 +200,6 @@ export default function TVMovieDetail() {
           )}
         </div>
       </div>
-
-      <DownloadModal
-        isOpen={showDownloadModal}
-        onClose={() => setShowDownloadModal(false)}
-        movie={movie}
-        initialEpisodeSlug={historyEp?.epSlug || firstEp?.slug}
-        initialServerIdx={0}
-      />
     </div>
   );
 }

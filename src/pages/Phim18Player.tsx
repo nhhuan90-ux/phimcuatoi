@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, AlertCircle, RefreshCw, Info, ExternalLink, Play, Download } from 'lucide-react';
 import VideoPlayer from '../components/VideoPlayer';
-import DownloadModal from '../components/DownloadModal';
+import { useDownload } from '../contexts/DownloadContext';
 
 const PHIM18_API = import.meta.env.VITE_PHIM18_API || '';
 const SOURCE_NAMES: Record<string, string> = {
@@ -73,7 +73,7 @@ export default function Phim18Player() {
   const [error, setError] = useState<string | null>(null);
   const [activeServer, setActiveServer] = useState(1);
   const [retryCount, setRetryCount] = useState(0);
-  const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const { openDownloadModal } = useDownload();
   const [mirrorMatch, setMirrorMatch] = useState<{ source: string; id: string; title: string } | null>(null);
 
   // Global Popup & Unwanted 3rd-Party Ad Window Blocker
@@ -265,6 +265,7 @@ export default function Phim18Player() {
     const cover = movie?.img || '';
     const srvLabel = servers.find((s) => s.id === activeServer)?.label || `Server ${activeServer}`;
     return {
+      id: `${source}-${id}`,
       name: title,
       thumb_url: cover,
       poster_url: cover,
@@ -407,7 +408,13 @@ export default function Phim18Player() {
             {!loading && (m3u8Url || embedUrl || movie?.link) && (
               <button
                 type="button"
-                onClick={() => setShowDownloadModal(true)}
+                onClick={() =>
+                  openDownloadModal({
+                    movie: downloadableMovie,
+                    initialEpisodeSlug: 'full',
+                    initialServerIdx: 0,
+                  })
+                }
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs sm:text-sm font-semibold transition-colors flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 cursor-pointer"
               >
                 <Download size={16} />
@@ -449,7 +456,7 @@ export default function Phim18Player() {
                   type="button"
                   onClick={() =>
                     navigate(
-                      `/phim-18/xem?source=${encodeURIComponent(mirrorMatch.source)}&id=${encodeURIComponent(mirrorMatch.id)}`
+                      `/phim-18/player?source=${encodeURIComponent(mirrorMatch.source)}&id=${encodeURIComponent(mirrorMatch.id)}`
                     )
                   }
                   className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg transition-colors cursor-pointer shrink-0"
@@ -467,14 +474,6 @@ export default function Phim18Player() {
           </div>
         )}
       </div>
-
-      <DownloadModal
-        isOpen={showDownloadModal}
-        onClose={() => setShowDownloadModal(false)}
-        movie={downloadableMovie}
-        initialEpisodeSlug="full"
-        initialServerIdx={0}
-      />
     </div>
   );
 }

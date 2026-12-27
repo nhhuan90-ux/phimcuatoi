@@ -248,9 +248,11 @@ export default {
         if (!upstream.ok && isJavhdzTarget && relayBase && url.searchParams.get('_relayed') !== '1') {
           try {
             const relayUrl = `${relayBase}/api/proxy/hls?url=${encodeURIComponent(targetUrl)}&referer=${encodeURIComponent(referer)}&_relayed=1`;
-            const relayRes = await fetch(relayUrl, {
-              headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
-            });
+            const relayHeaders = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' };
+            if (env?.JAVHDZ_RELAY_BYPASS) {
+              relayHeaders['x-vercel-protection-bypass'] = String(env.JAVHDZ_RELAY_BYPASS);
+            }
+            const relayRes = await fetch(relayUrl, { headers: relayHeaders });
             if (relayRes.ok) {
               return new Response(relayRes.body, {
                 status: relayRes.status,
@@ -666,8 +668,12 @@ export default {
             const relayParams = new URLSearchParams();
             if (passedLink) relayParams.set('link', passedLink);
             relayParams.set('_relayed', '1');
+            const relayHeaders = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' };
+            if (env?.JAVHDZ_RELAY_BYPASS) {
+              relayHeaders['x-vercel-protection-bypass'] = String(env.JAVHDZ_RELAY_BYPASS);
+            }
             const relayRes = await fetch(`${relayBase}/api/video/javhdz/${encodeURIComponent(id)}?${relayParams.toString()}`, {
-              headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' }
+              headers: relayHeaders
             });
             if (relayRes.ok) {
               const relayData = await relayRes.json();

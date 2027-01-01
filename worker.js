@@ -149,24 +149,63 @@ export default {
       if (!targetUrl) return new Response('Missing url', { status: 400 });
 
       const buildCandidateUrls = (rawUrl) => {
-        const list = [rawUrl];
-        if (/vlxx\.(phd|ms|app|xyz|luxe)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/vlxx\.(phd|ms|app|xyz|luxe)/i, 'vlxx.net'));
-        }
-        if (/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now)/i, 'javhdz.tv'));
-          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now)/i, 'javhdz.to'));
-          list.push(rawUrl.replace(/javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now)/i, 'javhdz.sh'));
-        }
-        if (/subjav\.(asia|casa|me|bike|blog|baby|video)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/subjav\.(asia|casa|me|bike|blog|baby|video)/i, 'subjav.video'));
-          list.push(rawUrl.replace(/subjav\.(asia|casa|me|bike|blog|baby|video)/i, 'subjav.baby'));
-        }
-        if (/javsub\.(blog|net|com|xyz)/i.test(rawUrl)) {
-          list.push(rawUrl.replace(/javsub\.(blog|net|com|xyz)/i, 'javsubnet.com'));
+        const list = [];
+        const javhdzRe = /javhdz\.(life|cam|page|one|la|red|link|ac|sh|to|tv|now|mobi|site|fit|net|com|org|xyz)/i;
+        const vlxxRe = /vlxx\.(phd|ms|app|xyz|luxe|net)/i;
+        const subjavRe = /subjav\.(asia|casa|me|bike|blog|baby|video|media|team|city)/i;
+        const javsubRe = /javsub(?:net|viet)?\.(blog|net|com|xyz)/i;
+        if (javhdzRe.test(rawUrl)) {
+          list.push(rawUrl.replace(javhdzRe, 'javhdz.tv'));
+          list.push(rawUrl);
+          list.push(rawUrl.replace(javhdzRe, 'javhdz.to'));
+          list.push(rawUrl.replace(javhdzRe, 'javhdz.sh'));
+        } else if (subjavRe.test(rawUrl)) {
+          list.push(rawUrl.replace(subjavRe, 'subjav.media'));
+          list.push(rawUrl.replace(subjavRe, 'subjav.video'));
+          list.push(rawUrl);
+          list.push(rawUrl.replace(subjavRe, 'subjav.baby'));
+        } else if (javsubRe.test(rawUrl)) {
+          list.push(rawUrl.replace(javsubRe, 'javsubviet.blog'));
+          list.push(rawUrl.replace(javsubRe, 'javsubnet.com'));
+          list.push(rawUrl);
+        } else if (vlxxRe.test(rawUrl)) {
+          list.push(rawUrl);
+          list.push(rawUrl.replace(vlxxRe, 'vlxx.luxe'));
+          list.push(rawUrl.replace(vlxxRe, 'vlxx.net'));
+        } else {
+          list.push(rawUrl);
         }
         return [...new Set(list)];
       };
+
+      // Optional non-Cloudflare relay (e.g. Vercel) when Cloudflare WAF blocks CF Worker ASN on javhdz.*
+      const isJavhdzImg = /javhdz\./i.test(targetUrl);
+      const relayBase = env?.JAVHDZ_RELAY_URL ? String(env.JAVHDZ_RELAY_URL).replace(/\/+$/, '') : '';
+      if (isJavhdzImg && relayBase && url.searchParams.get('_relayed') !== '1') {
+        try {
+          const relayUrl = `${relayBase}/api/proxy/img?url=${encodeURIComponent(targetUrl)}&_relayed=1`;
+          const relayHeaders = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+          };
+          if (env?.JAVHDZ_RELAY_BYPASS) {
+            relayHeaders['x-vercel-protection-bypass'] = String(env.JAVHDZ_RELAY_BYPASS);
+          }
+          const relayRes = await fetch(relayUrl, { headers: relayHeaders });
+          if (relayRes.ok) {
+            const ct = relayRes.headers.get('content-type') || 'image/jpeg';
+            if (ct.startsWith('image/') || ct.includes('octet-stream')) {
+              return new Response(relayRes.body, {
+                status: 200,
+                headers: {
+                  'Content-Type': ct,
+                  'Access-Control-Allow-Origin': '*',
+                  'Cache-Control': 'public, max-age=604800'
+                }
+              });
+            }
+          }
+        } catch (e) {}
+      }
 
       const candidates = buildCandidateUrls(targetUrl);
       for (const cand of candidates) {
@@ -214,7 +253,7 @@ export default {
           } else if (targetUrl.includes('gooqlevideo') || targetUrl.includes('vlstream') || targetUrl.includes('vlxx')) {
             referer = 'https://play.vlstream.net/';
           } else if (targetUrl.includes('subjav') || targetUrl.includes('apistream.st')) {
-            referer = 'https://subjav.video/';
+            referer = 'https://subjav.media/';
           } else {
             referer = targetUrl;
           }
@@ -515,20 +554,22 @@ export default {
       // 3. JAVSub (Direct clean HLS stream via javsubnet.com -> wogplayer / vcast)
       if (source === 'javsub') {
         let hash = id;
-        let activeDomain = 'javsubnet.com';
+        let activeDomain = 'javsubviet.blog';
         const passedLink = url.searchParams.get('link');
 
         if (!/^[a-f0-9]{20,}$/.test(hash)) {
           const candidatePages = [];
           if (passedLink && passedLink.startsWith('http')) {
             candidatePages.push(passedLink);
-            try {
-              const u = new URL(passedLink);
-              u.hostname = 'javsubnet.com';
-              candidatePages.push(u.toString());
-            } catch (e) {}
+            for (const altHost of ['javsubviet.blog', 'javsubnet.com']) {
+              try {
+                const u = new URL(passedLink);
+                u.hostname = altHost;
+                candidatePages.push(u.toString());
+              } catch (e) {}
+            }
           }
-          const jDomains = ['javsubnet.com', 'javsub.blog', 'javsub.xyz'];
+          const jDomains = ['javsubviet.blog', 'javsubnet.com', 'javsub.blog', 'javsub.xyz'];
           for (const jd of jDomains) {
             candidatePages.push(`https://${jd}/phim-sex/${encodeURIComponent(id)}`);
           }
@@ -606,9 +647,9 @@ export default {
         return new Response(JSON.stringify({ url: `/api/embed/javsub/${encodeURIComponent(hash || id)}`, type: 'iframe' }), { headers: corsHeaders });
       }
 
-      // 4. SubJAV (Direct HLS from subjav.video / subjav.baby)
+      // 4. SubJAV (Direct HLS from subjav.media / subjav.video / subjav.baby)
       if (source === 'subjav') {
-        const subjavDomains = ['subjav.video', 'subjav.baby'];
+        const subjavDomains = ['subjav.media', 'subjav.video', 'subjav.baby'];
         const serverCandidates = server === '1' ? ['1', '2'] : [server, '1'];
         for (const srv of serverCandidates) {
           for (const sd of subjavDomains) {
@@ -634,7 +675,7 @@ export default {
             } catch (e) {}
           }
         }
-        return new Response(JSON.stringify({ url: `https://subjav.video/player/${encodeURIComponent(id)}/`, type: 'iframe' }), { headers: corsHeaders });
+        return new Response(JSON.stringify({ url: `https://subjav.media/player/${encodeURIComponent(id)}/`, type: 'iframe' }), { headers: corsHeaders });
       }
 
       // 5. JAVHDz (Stream HLS decoded from javhdz.tv / javhdz.to / javhdz.sh atob or direct m3u8)

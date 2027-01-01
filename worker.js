@@ -237,6 +237,46 @@ export default {
       return new Response('Image not available', { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
     }
 
+    // 1b. Handle lightweight VI -> EN title translation for cross-source slug recovery
+    if (url.pathname === '/api/translate') {
+      const q = (url.searchParams.get('q') || '').trim();
+      if (!q || q.length > 120) {
+        return new Response(JSON.stringify({ error: 'Invalid query' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      }
+      try {
+        const tUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=vi&tl=en&dt=t&q=${encodeURIComponent(q)}`;
+        const tRes = await fetch(tUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+          }
+        });
+        if (!tRes.ok) {
+          return new Response(JSON.stringify({ q, translated: '' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+          });
+        }
+        const data = await tRes.json();
+        const translated = (data?.[0] || []).map(p => p?.[0] || '').join('').trim();
+        return new Response(JSON.stringify({ q, translated }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'public, max-age=86400'
+          }
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ q, translated: '' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      }
+    }
+
     // 1. Handle HLS Proxy
     if (url.pathname.startsWith('/api/proxy/hls')) {
       const targetUrl = url.searchParams.get('url');

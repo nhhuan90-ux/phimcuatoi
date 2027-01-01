@@ -1,4 +1,4 @@
-const CACHE_NAME = 'phimcuatoi-v25';
+const CACHE_NAME = 'phimcuatoi-v26';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',

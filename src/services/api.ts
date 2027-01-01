@@ -80,6 +80,11 @@ export const isSameEpisodeSlug = (a?: string, b?: string): boolean => {
   return norm(a) === norm(b);
 };
 
+const stripLeadingArticle = (s?: string): string => {
+  if (!s) return '';
+  return s.trim().replace(/^(?:the|a|an)\s+/i, '').trim();
+};
+
 export const getOptimizedImageUrl = (url: string | undefined, width?: number, quality?: number): string => {
   if (!url || typeof url !== 'string') return '';
   return url;
@@ -757,6 +762,8 @@ export const fetchMovieDetail = async (slug: string) => {
     const ym = slug.match(/^(.+)-((?:19|20)\d{2})$/);
     const baseSlug = ym ? ym[1] : '';
     const slugYear = ym ? parseInt(ym[2], 10) : 0;
+    const harvestedOrigNames: string[] = [];
+    const harvestedViNames: string[] = [];
     if (!baseMovie && baseSlug && slugYear > 1900) {
       const strippedResults = await Promise.allSettled([
         fetchWithTimeout(phimapiFetchDetail(baseSlug), 5000),
@@ -764,25 +771,32 @@ export const fetchMovieDetail = async (slug: string) => {
       ]);
       const acceptByYear = (res: PromiseSettledResult<any>, sourceName: string) => {
         if (res.status !== 'fulfilled' || !res.value?.movie) return false;
-        const mYear = Number(res.value.movie.year) || 0;
+        const m = res.value.movie;
+        const mYear = Number(m.year) || 0;
         if (mYear > 1900 && Math.abs(mYear - slugYear) <= 1) {
           return processResult(res, sourceName);
         }
+        // Harvest localized/original titles from older namesake movie (e.g. mon-qua 2000 -> "The Gift")
+        if (m.original_name) harvestedOrigNames.push(String(m.original_name));
+        if (m.name) harvestedViNames.push(String(m.name));
         return false;
       };
       if (acceptByYear(strippedResults[0], 'PhimAPI')) hasPhimApi = true;
       if (acceptByYear(strippedResults[1], 'NguonC')) hasNguonc = true;
     }
 
-    // (iii) Keyword search recovery using alias/history metadata or slug words
+    // (iii) Keyword search recovery using alias/history metadata, harvested titles, or slug words
     if (!baseMovie) {
       const keywords = Array.from(
         new Set(
           [
             alias?.original_name,
             hist?.originalName,
+            ...harvestedOrigNames.map(stripLeadingArticle),
+            ...harvestedOrigNames,
             alias?.name,
             hist?.movieName,
+            ...harvestedViNames,
             (baseSlug || slug).replace(/-/g, ' '),
           ]
             .map((k) => (k || '').trim())
@@ -790,50 +804,129 @@ export const fetchMovieDetail = async (slug: string) => {
         )
       );
       const expectedYear = slugYear || Number(alias?.year) || Number(hist?.year) || 0;
+      const viTargets = Array.from(
+        new Set(
+          [normalizeName(baseSlug), normalizeName(hist?.movieName), normalizeName(alias?.name)].filter(Boolean)
+        )
+      );
 
-      for (const kw of keywords) {
-        const kwNorm = normalizeName(kw);
-        const kwBaseNorm = normalizeName(getBaseName(kw));
-        if (!kwNorm && !kwBaseNorm) continue;
+      const tryRecoverByKeywords = async (kwList: string[]) => {
+        for (const kw of kwList) {
+          const kwNorm = normalizeName(kw);
+          const kwStrippedNorm = normalizeName(stripLeadingArticle(kw));
+          const kwVariants = Array.from(
+            new Set(
+              [
+                kwNorm,
+                normalizeName(getBaseName(kw)),
+                kwStrippedNorm,
+                normalizeName(stripLeadingArticle(getBaseName(kw))),
+              ].filter(Boolean)
+            )
+          );
+          if (kwVariants.length === 0) continue;
 
-        const searchResults = await Promise.allSettled([
-          fetchWithTimeout(phimapiSearch(kw), 4500),
-          fetchWithTimeout(nguoncSearch(kw), 4500),
-        ]);
+          const searchResults = await Promise.allSettled([
+            fetchWithTimeout(phimapiSearch(kw), 4500),
+            fetchWithTimeout(nguoncSearch(kw), 4500),
+          ]);
 
-        const pickMatch = (items: any[]) =>
-          items.find((item: any) => {
-            if (expectedYear > 1900) {
-              const iy = Number(item.year) || 0;
-              if (!(iy > 1900 && Math.abs(iy - expectedYear) <= 1)) return false;
+          const pItems =
+            searchResults[0].status === 'fulfilled' && Array.isArray(searchResults[0].value?.items)
+              ? searchResults[0].value.items
+              : [];
+          const nItems =
+            searchResults[1].status === 'fulfilled' && Array.isArray(searchResults[1].value?.items)
+              ? searchResults[1].value.items
+              : [];
+          const allCandidates = [...pItems, ...nItems];
+
+          let best: any = null;
+          let bestScore = -Infinity;
+          for (const item of allCandidates) {
+            if (!item?.slug) continue;
+            const iy = Number(item.year) || 0;
+            if (expectedYear > 1900 && !(iy > 1900 && Math.abs(iy - expectedYear) <= 1)) {
+              continue;
             }
             const names = [
               normalizeName(item.name),
               normalizeName(item.original_name),
               normalizeName(getBaseName(item.name)),
               normalizeName(getBaseName(item.original_name)),
+              normalizeName(stripLeadingArticle(item.name)),
+              normalizeName(stripLeadingArticle(item.original_name)),
+              normalizeName(stripLeadingArticle(getBaseName(item.name))),
+              normalizeName(stripLeadingArticle(getBaseName(item.original_name))),
             ].filter(Boolean);
-            return names.some((n) => (kwNorm && n === kwNorm) || (kwBaseNorm && n === kwBaseNorm));
-          });
+            if (!names.some((n) => kwVariants.includes(n))) continue;
 
-        const pMatch =
-          searchResults[0].status === 'fulfilled' && Array.isArray(searchResults[0].value?.items)
-            ? pickMatch(searchResults[0].value.items)
-            : null;
-        const nMatch =
-          searchResults[1].status === 'fulfilled' && Array.isArray(searchResults[1].value?.items)
-            ? pickMatch(searchResults[1].value.items)
-            : null;
+            let score = 0;
+            const itemNameNorm = normalizeName(item.name);
+            const itemOrigNorm = normalizeName(item.original_name);
+            const itemSlugNorm = normalizeName(item.slug);
+            if (expectedYear > 1900 && iy === expectedYear) score += 10;
+            if (
+              (kwStrippedNorm && itemSlugNorm === kwStrippedNorm) ||
+              (kwNorm && itemSlugNorm === kwNorm)
+            ) {
+              score += 25;
+            }
+            const matchesViTarget = viTargets.includes(itemNameNorm) || viTargets.includes(itemSlugNorm);
+            if (matchesViTarget) {
+              score += 40;
+            } else if (itemNameNorm && itemOrigNorm && itemNameNorm === itemOrigNorm) {
+              score += 30;
+            } else if (itemNameNorm && itemOrigNorm && itemNameNorm !== itemOrigNorm) {
+              score -= 20;
+            }
 
-        const candidateSlug = pMatch?.slug || nMatch?.slug;
-        if (candidateSlug) {
-          const detailResults = await Promise.allSettled([
-            fetchWithTimeout(phimapiFetchDetail(candidateSlug), 5000),
-            fetchWithTimeout(nguoncFetchDetail(candidateSlug), 5000),
-          ]);
-          if (processResult(detailResults[0], 'PhimAPI')) hasPhimApi = true;
-          if (processResult(detailResults[1], 'NguonC')) hasNguonc = true;
-          if (baseMovie) break;
+            if (score > bestScore) {
+              bestScore = score;
+              best = item;
+            }
+          }
+
+          const candidateSlug = best?.slug;
+          if (candidateSlug) {
+            const detailResults = await Promise.allSettled([
+              fetchWithTimeout(phimapiFetchDetail(candidateSlug), 5000),
+              fetchWithTimeout(nguoncFetchDetail(candidateSlug), 5000),
+            ]);
+            if (processResult(detailResults[0], 'PhimAPI')) hasPhimApi = true;
+            if (processResult(detailResults[1], 'NguonC')) hasNguonc = true;
+            if (baseMovie) return true;
+          }
+        }
+        return false;
+      };
+
+      await tryRecoverByKeywords(keywords);
+
+      // (iv) Translate accented Vietnamese title to English via /api/translate fallback
+      if (!baseMovie) {
+        const viCandidate = [hist?.movieName, alias?.name, ...harvestedViNames].find(
+          (v) => v && /[^\x00-\x7F]/.test(v)
+        );
+        if (viCandidate) {
+          try {
+            const tRes = await fetchWithTimeout(
+              fetch(`/api/translate?q=${encodeURIComponent(viCandidate)}`),
+              3500
+            );
+            if (tRes.ok) {
+              const tData = await tRes.json();
+              const translated = String(tData?.translated || '').trim();
+              if (translated) {
+                const transKeywords = Array.from(
+                  new Set([translated, stripLeadingArticle(translated)].filter(Boolean))
+                );
+                await tryRecoverByKeywords(transKeywords);
+              }
+            }
+          } catch {
+            // Safe no-op if /api/translate is unreachable (e.g. Node runtime)
+          }
         }
       }
     }

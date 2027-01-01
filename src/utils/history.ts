@@ -7,6 +7,9 @@ export interface WatchHistoryItem {
   timePlayed: number;   // seconds
   duration: number;     // seconds
   updatedAt: number;    // timestamp
+  originalName?: string;
+  year?: number;
+  altSlugs?: string[];
 }
 
 const HISTORY_KEY = 'phimcuatoi_watch_history';

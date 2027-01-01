@@ -65,12 +65,26 @@ export default function MovieDetail() {
   }
 
   if (!movie) {
+    const fallbackQuery =
+      historyEp?.originalName ||
+      historyEp?.movieName ||
+      (slug || '').replace(/-\d{4}$/, '').replace(/-/g, ' ').trim();
     return (
       <div className="container mx-auto px-4 py-20 text-center text-white">
         <h1 className="text-2xl font-bold mb-4">Không tìm thấy phim</h1>
-        <button onClick={() => navigate('/')} className="text-red-500 hover:underline">
-          Quay lại trang chủ
-        </button>
+        <div className="flex flex-wrap justify-center gap-4">
+          {fallbackQuery && (
+            <Link
+              to={`/tim-kiem?keyword=${encodeURIComponent(fallbackQuery)}`}
+              className="bg-blue-600 hover:bg-blue-700 px-5 py-2 rounded font-medium transition-colors"
+            >
+              Tìm phim này
+            </Link>
+          )}
+          <button onClick={() => navigate('/')} className="text-red-500 hover:underline px-4 py-2">
+            Quay lại trang chủ
+          </button>
+        </div>
       </div>
     );
   }

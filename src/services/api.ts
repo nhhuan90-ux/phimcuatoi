@@ -1,9 +1,84 @@
 // =====================================================
 // Multi-Source API — phimapi.com is PRIMARY
 // =====================================================
+import { getHistoryItem } from '../utils/history';
 
 const PHIMAPI_URL = 'https://phimapi.com';
 const PHIMAPI_IMG = 'https://phimimg.com';
+
+const SLUG_ALIAS_KEY = 'phimcuatoi_slug_aliases';
+const MAX_SLUG_ALIASES = 200;
+
+interface SlugAliasEntry {
+  slugs: string[];
+  name?: string;
+  original_name?: string;
+  year?: number;
+  updatedAt: number;
+}
+
+const readSlugAliasMap = (): Record<string, SlugAliasEntry> => {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(SLUG_ALIAS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+};
+
+const getSlugAlias = (slug: string): SlugAliasEntry | undefined => {
+  if (!slug) return undefined;
+  return readSlugAliasMap()[slug];
+};
+
+const saveSlugAlias = (
+  slugs: string[],
+  meta: { name?: string; original_name?: string; year?: number }
+) => {
+  const uniqueSlugs = Array.from(new Set(slugs.filter(Boolean)));
+  if (uniqueSlugs.length === 0) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const map = readSlugAliasMap();
+    const now = Date.now();
+    const mergedSet = new Set<string>(uniqueSlugs);
+    for (const s of uniqueSlugs) {
+      for (const existing of map[s]?.slugs || []) {
+        if (existing) mergedSet.add(existing);
+      }
+    }
+    const mergedSlugs = Array.from(mergedSet);
+    for (const s of uniqueSlugs) {
+      const prev = map[s];
+      map[s] = {
+        slugs: mergedSlugs,
+        name: meta.name || prev?.name,
+        original_name: meta.original_name || prev?.original_name,
+        year: meta.year || prev?.year,
+        updatedAt: now,
+      };
+    }
+    const keys = Object.keys(map);
+    if (keys.length > MAX_SLUG_ALIASES) {
+      keys
+        .sort((a, b) => (map[a]?.updatedAt || 0) - (map[b]?.updatedAt || 0))
+        .slice(0, keys.length - MAX_SLUG_ALIASES)
+        .forEach((k) => delete map[k]);
+    }
+    localStorage.setItem(SLUG_ALIAS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors (private mode / Node runtime)
+  }
+};
+
+export const isSameEpisodeSlug = (a?: string, b?: string): boolean => {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const norm = (s: string) =>
+    s.toLowerCase().trim().replace(/(\d+)/g, (_, n) => String(parseInt(n, 10)));
+  return norm(a) === norm(b);
+};
 
 export const getOptimizedImageUrl = (url: string | undefined, width?: number, quality?: number): string => {
   if (!url || typeof url !== 'string') return '';
@@ -250,6 +325,8 @@ const vsmovFetchList = async (endpoint: string, page: number) => {
 
   const res = await fetch(url);
   if (!res.ok) throw new Error(`vsmov list ${res.status}`);
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) throw new Error('vsmov maintenance/non-json');
   const data = await res.json();
   const items = data.items || data.data?.items || [];
   return {
@@ -269,6 +346,8 @@ const vsmovFetchList = async (endpoint: string, page: number) => {
 const vsmovFetchDetail = async (slug: string) => {
   const res = await fetch(`${VSMOV_URL}/phim/${slug}`);
   if (!res.ok) throw new Error(`vsmov detail ${res.status}`);
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) throw new Error('vsmov maintenance/non-json');
   const data = await res.json();
   if (data.status === false) {
     throw new Error(`vsmov detail not found`);
@@ -321,6 +400,8 @@ const vsmovFetchDetail = async (slug: string) => {
 const vsmovSearch = async (keyword: string) => {
   const res = await fetch(`${VSMOV_URL}/tim-kiem?keyword=${encodeURIComponent(keyword)}`);
   if (!res.ok) throw new Error(`vsmov search ${res.status}`);
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) throw new Error('vsmov maintenance/non-json');
   const data = await res.json();
   const items = data.items || data.data?.items || [];
   return {
@@ -623,9 +704,13 @@ export const fetchMovieDetail = async (slug: string) => {
 
   let baseMovie: any = null;
   const allEpisodes: any[] = [];
+  const matchedSlugs = new Set<string>([slug]);
 
   const processResult = (result: any, sourceName: string) => {
     if (result.status === 'fulfilled' && result.value?.movie) {
+      if (result.value.movie.slug) {
+        matchedSlugs.add(result.value.movie.slug);
+      }
       if (!baseMovie) {
         baseMovie = { ...result.value.movie, _source: sourceName };
       }
@@ -645,9 +730,114 @@ export const fetchMovieDetail = async (slug: string) => {
   };
 
   // Prioritize PhimAPI (primary) -> VSMov -> NguonC
-  const hasPhimApi = processResult(results[0], 'PhimAPI');
-  const hasVsmov = processResult(results[1], 'VSMov');
-  const hasNguonc = processResult(results[2], 'NguonC');
+  let hasPhimApi = processResult(results[0], 'PhimAPI');
+  let hasVsmov = processResult(results[1], 'VSMov');
+  let hasNguonc = processResult(results[2], 'NguonC');
+
+  // 1b. Recovery when direct slug fails on all sources (e.g. VSMov in maintenance)
+  if (!baseMovie) {
+    const alias = getSlugAlias(slug);
+    const hist = getHistoryItem(slug);
+
+    // (i) Try alternate slugs cached in alias map or watch history
+    const altSlugs = Array.from(
+      new Set([...(alias?.slugs || []), ...(hist?.altSlugs || [])].filter((s) => s && s !== slug))
+    );
+    for (const altSlug of altSlugs) {
+      const altResults = await Promise.allSettled([
+        fetchWithTimeout(phimapiFetchDetail(altSlug), 5000),
+        fetchWithTimeout(nguoncFetchDetail(altSlug), 5000),
+      ]);
+      if (processResult(altResults[0], 'PhimAPI')) hasPhimApi = true;
+      if (processResult(altResults[1], 'NguonC')) hasNguonc = true;
+      if (baseMovie) break;
+    }
+
+    // (ii) Try year-stripped slug ONLY when movie year matches closely
+    const ym = slug.match(/^(.+)-((?:19|20)\d{2})$/);
+    const baseSlug = ym ? ym[1] : '';
+    const slugYear = ym ? parseInt(ym[2], 10) : 0;
+    if (!baseMovie && baseSlug && slugYear > 1900) {
+      const strippedResults = await Promise.allSettled([
+        fetchWithTimeout(phimapiFetchDetail(baseSlug), 5000),
+        fetchWithTimeout(nguoncFetchDetail(baseSlug), 5000),
+      ]);
+      const acceptByYear = (res: PromiseSettledResult<any>, sourceName: string) => {
+        if (res.status !== 'fulfilled' || !res.value?.movie) return false;
+        const mYear = Number(res.value.movie.year) || 0;
+        if (mYear > 1900 && Math.abs(mYear - slugYear) <= 1) {
+          return processResult(res, sourceName);
+        }
+        return false;
+      };
+      if (acceptByYear(strippedResults[0], 'PhimAPI')) hasPhimApi = true;
+      if (acceptByYear(strippedResults[1], 'NguonC')) hasNguonc = true;
+    }
+
+    // (iii) Keyword search recovery using alias/history metadata or slug words
+    if (!baseMovie) {
+      const keywords = Array.from(
+        new Set(
+          [
+            alias?.original_name,
+            hist?.originalName,
+            alias?.name,
+            hist?.movieName,
+            (baseSlug || slug).replace(/-/g, ' '),
+          ]
+            .map((k) => (k || '').trim())
+            .filter(Boolean)
+        )
+      );
+      const expectedYear = slugYear || Number(alias?.year) || Number(hist?.year) || 0;
+
+      for (const kw of keywords) {
+        const kwNorm = normalizeName(kw);
+        const kwBaseNorm = normalizeName(getBaseName(kw));
+        if (!kwNorm && !kwBaseNorm) continue;
+
+        const searchResults = await Promise.allSettled([
+          fetchWithTimeout(phimapiSearch(kw), 4500),
+          fetchWithTimeout(nguoncSearch(kw), 4500),
+        ]);
+
+        const pickMatch = (items: any[]) =>
+          items.find((item: any) => {
+            if (expectedYear > 1900) {
+              const iy = Number(item.year) || 0;
+              if (!(iy > 1900 && Math.abs(iy - expectedYear) <= 1)) return false;
+            }
+            const names = [
+              normalizeName(item.name),
+              normalizeName(item.original_name),
+              normalizeName(getBaseName(item.name)),
+              normalizeName(getBaseName(item.original_name)),
+            ].filter(Boolean);
+            return names.some((n) => (kwNorm && n === kwNorm) || (kwBaseNorm && n === kwBaseNorm));
+          });
+
+        const pMatch =
+          searchResults[0].status === 'fulfilled' && Array.isArray(searchResults[0].value?.items)
+            ? pickMatch(searchResults[0].value.items)
+            : null;
+        const nMatch =
+          searchResults[1].status === 'fulfilled' && Array.isArray(searchResults[1].value?.items)
+            ? pickMatch(searchResults[1].value.items)
+            : null;
+
+        const candidateSlug = pMatch?.slug || nMatch?.slug;
+        if (candidateSlug) {
+          const detailResults = await Promise.allSettled([
+            fetchWithTimeout(phimapiFetchDetail(candidateSlug), 5000),
+            fetchWithTimeout(nguoncFetchDetail(candidateSlug), 5000),
+          ]);
+          if (processResult(detailResults[0], 'PhimAPI')) hasPhimApi = true;
+          if (processResult(detailResults[1], 'NguonC')) hasNguonc = true;
+          if (baseMovie) break;
+        }
+      }
+    }
+  }
 
   if (!baseMovie) {
     throw new Error('All sources failed or movie not found');
@@ -727,6 +917,15 @@ export const fetchMovieDetail = async (slug: string) => {
 
   // Deduplicate servers just in case
   baseMovie.episodes = allEpisodes;
+
+  // Persist discovered cross-source slug aliases for future recovery
+  const altSlugList = Array.from(matchedSlugs);
+  baseMovie._altSlugs = altSlugList;
+  saveSlugAlias(altSlugList, {
+    name: baseMovie.name,
+    original_name: baseMovie.original_name,
+    year: Number(baseMovie.year) || undefined,
+  });
 
   return { movie: baseMovie };
 };

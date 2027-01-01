@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { fetchMovieDetail } from '../../services/api';
+import { fetchMovieDetail, isSameEpisodeSlug } from '../../services/api';
 import VideoPlayer from '../../components/VideoPlayer';
 import { getHistoryItem, saveHistoryItem } from '../../utils/history';
 import TVFocusable from '../../components/tv/TVFocusable';
@@ -34,7 +34,7 @@ export default function TVWatch() {
     for (let i = 0; i < movie.episodes.length; i++) {
       if (triedServersRef.current.has(i)) continue;
       const srv = movie.episodes[i];
-      const matchEp = srv.items?.find((item: any) => item.slug === episode || item.name === currentEpData.name);
+      const matchEp = srv.items?.find((item: any) => isSameEpisodeSlug(item.slug, episode) || item.name === currentEpData.name);
       if (matchEp) {
         navigate(`/tv/xem-phim/${slug}/${matchEp.slug}?id=${i}`, { replace: true });
         return true;
@@ -88,12 +88,12 @@ export default function TVWatch() {
         if (res.movie.episodes?.length) {
           if (defSrv >= 0 && defSrv < res.movie.episodes.length) {
             const srv = res.movie.episodes[defSrv];
-            const ep = srv.items?.find((i: any) => i.slug === episode);
+            const ep = srv.items?.find((i: any) => isSameEpisodeSlug(i.slug, episode));
             if (ep) { setCurrentEpData({ ...ep, currentServerIdx: defSrv }); found = true; }
           }
           if (!found) {
             for (let i = 0; i < res.movie.episodes.length; i++) {
-              const ep = res.movie.episodes[i].items?.find((item: any) => item.slug === episode);
+              const ep = res.movie.episodes[i].items?.find((item: any) => isSameEpisodeSlug(item.slug, episode));
               if (ep) { setCurrentEpData({ ...ep, currentServerIdx: i }); found = true; break; }
             }
           }
@@ -118,14 +118,14 @@ export default function TVWatch() {
 
   const handleTimeUpdate = useCallback((currentTime: number, duration: number) => {
     if (Math.abs(currentTime - lastSavedTime.current) > 5 && movie && currentEpData) {
-      saveHistoryItem({ movieSlug: movie.slug, movieName: movie.name, posterUrl: movie.thumb_url || movie.poster_url, epSlug: currentEpData.slug, epName: currentEpData.name, timePlayed: currentTime, duration, updatedAt: Date.now() });
+      saveHistoryItem({ movieSlug: movie.slug, movieName: movie.name, posterUrl: movie.thumb_url || movie.poster_url, epSlug: currentEpData.slug, epName: currentEpData.name, timePlayed: currentTime, duration, updatedAt: Date.now(), originalName: movie.original_name, year: Number(movie.year) || undefined, altSlugs: movie._altSlugs });
       lastSavedTime.current = currentTime;
     }
   }, [movie, currentEpData]);
 
   useEffect(() => {
     if (movie && currentEpData) {
-      saveHistoryItem({ movieSlug: movie.slug, movieName: movie.name, posterUrl: movie.thumb_url || movie.poster_url, epSlug: currentEpData.slug, epName: currentEpData.name, timePlayed: initialTime, duration: 0, updatedAt: Date.now() });
+      saveHistoryItem({ movieSlug: movie.slug, movieName: movie.name, posterUrl: movie.thumb_url || movie.poster_url, epSlug: currentEpData.slug, epName: currentEpData.name, timePlayed: initialTime, duration: 0, updatedAt: Date.now(), originalName: movie.original_name, year: Number(movie.year) || undefined, altSlugs: movie._altSlugs });
     }
   }, [currentEpData]);
 

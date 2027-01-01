@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { fetchMovieDetail } from '../services/api';
+import { fetchMovieDetail, isSameEpisodeSlug } from '../services/api';
 import VideoPlayer from '../components/VideoPlayer';
 import { getHistoryItem, saveHistoryItem } from '../utils/history';
 import { Moon, Sun, Download } from 'lucide-react';
@@ -50,7 +50,7 @@ export default function Watch() {
           if (defaultServerIdx >= 0 && defaultServerIdx < res.movie.episodes.length) {
             const server = res.movie.episodes[defaultServerIdx];
             if (server.items && Array.isArray(server.items)) {
-              const ep = server.items.find((item: any) => item.slug === episode);
+              const ep = server.items.find((item: any) => isSameEpisodeSlug(item.slug, episode));
               if (ep) {
                 setCurrentEpData({ ...ep, currentServerIdx: defaultServerIdx });
                 found = true;
@@ -63,7 +63,7 @@ export default function Watch() {
             for (let i = 0; i < res.movie.episodes.length; i++) {
               const server = res.movie.episodes[i];
               if (server.items && Array.isArray(server.items)) {
-                const ep = server.items.find((item: any) => item.slug === episode);
+                const ep = server.items.find((item: any) => isSameEpisodeSlug(item.slug, episode));
                 if (ep) {
                   setCurrentEpData({ ...ep, currentServerIdx: i });
                   found = true;
@@ -136,6 +136,9 @@ export default function Watch() {
         timePlayed: currentTime,
         duration: duration,
         updatedAt: Date.now(),
+        originalName: movie.original_name,
+        year: Number(movie.year) || undefined,
+        altSlugs: movie._altSlugs,
       });
       lastSavedTime.current = currentTime;
     }
@@ -153,6 +156,9 @@ export default function Watch() {
         timePlayed: initialTime, 
         duration: 0,
         updatedAt: Date.now(),
+        originalName: movie.original_name,
+        year: Number(movie.year) || undefined,
+        altSlugs: movie._altSlugs,
       });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -170,7 +176,7 @@ export default function Watch() {
     for (let i = 0; i < movie.episodes.length; i++) {
       if (triedServersRef.current.has(i)) continue;
       const server = movie.episodes[i];
-      const matchEp = server.items?.find((item: any) => item.slug === episode || item.name === currentEpData.name);
+      const matchEp = server.items?.find((item: any) => isSameEpisodeSlug(item.slug, episode) || item.name === currentEpData.name);
       if (matchEp) {
         console.warn(`[Watch] Auto-switching from server ${currentIdx} to server ${i} (${server.server_name})`);
         navigate(`/xem-phim/${slug}/${matchEp.slug}?id=${i}`, { replace: true });
@@ -190,15 +196,28 @@ export default function Watch() {
   }
 
   if (errorInfo || !movie || !currentEpData) {
+    const histForSearch = slug ? getHistoryItem(slug) : undefined;
+    const fallbackQuery =
+      histForSearch?.originalName ||
+      histForSearch?.movieName ||
+      (slug || '').replace(/-\d{4}$/, '').replace(/-/g, ' ').trim();
     return (
       <div className="container mx-auto px-4 py-20 text-center text-white">
         <div className="bg-red-600/10 border border-red-600/20 p-6 rounded-lg max-w-2xl mx-auto">
           <h1 className="text-2xl font-bold mb-4 text-red-500">Ối! Có lỗi xảy ra</h1>
           <p className="text-gray-300 mb-6">{errorInfo || 'Không tìm thấy tập phim yêu cầu.'}</p>
-          <div className="flex justify-center gap-4">
+          <div className="flex flex-wrap justify-center gap-4">
             <button onClick={() => window.location.reload()} className="bg-red-600 hover:bg-red-700 px-6 py-2 rounded font-medium transition-colors">
               Thử lại
             </button>
+            {fallbackQuery && (
+              <button
+                onClick={() => navigate(`/tim-kiem?keyword=${encodeURIComponent(fallbackQuery)}`)}
+                className="bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded font-medium transition-colors"
+              >
+                Tìm phim này
+              </button>
+            )}
             <button onClick={() => navigate('/')} className="bg-[#2b2b2b] hover:bg-gray-700 px-6 py-2 rounded font-medium transition-colors">
               Quay lại trang chủ
             </button>
